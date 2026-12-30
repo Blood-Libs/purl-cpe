@@ -1,0 +1,140 @@
+/// Error types for Package URL (PURL), NIST CPE 2.3 Naming/Matching, and SBOM vulnerability references.
+namespace purl_cpe
+
+/// Errors returned while parsing, building, or validating a Package URL (ECMA-427 / purl-spec).
+@derive(Copy, Eq, Show)
+pub enum PurlError {
+    /// Missing `:` delimiter separating scheme from type.
+    MissingScheme,
+    /// Scheme is not `pkg` (case-insensitive in lenient mode, strictly lowercase in strict mode).
+    InvalidScheme,
+    /// Missing package type or `/` delimiter after type.
+    MissingType,
+    /// Package type violates `[a-z][a-z0-9.+-]*` (or `[a-z][a-z0-9.-]*` in strict ECMA-427 mode).
+    InvalidType,
+    /// Package name is missing or empty.
+    MissingName,
+    /// Malformed percent-encoded triplet (`%XX`) at byte offset `at`.
+    InvalidPercentEncoding { pub at: u64 },
+    /// Percent-decoded bytes do not form valid RFC 3629 UTF-8 at byte offset `at`.
+    InvalidUtf8 { pub at: u64 },
+    /// A decoded subpath segment contains a `/` slash character.
+    InvalidSubpathSlash,
+    /// A qualifier item is missing its `=` separator.
+    InvalidQualifierFormat,
+    /// A qualifier key violates `[a-z][a-z0-9._-]*`.
+    InvalidQualifierKey,
+    /// Strict ECMA-427 mode rejected an uppercase ASCII letter in a qualifier key.
+    UppercaseQualifierKey,
+    /// Duplicate qualifier key encountered in the qualifiers component.
+    DuplicateQualifierKey,
+    /// A namespace is required by this registered PURL type definition.
+    NamespaceRequired,
+    /// A namespace is prohibited by this registered PURL type definition.
+    NamespaceProhibited,
+    /// A decoded namespace segment contains a `/` slash character.
+    InvalidNamespaceSegment,
+    /// A required qualifier for this registered PURL type is missing (e.g. `uuid` for `julia`, `tag_id` for `swid`).
+    RequiredQualifierMissing,
+    /// Package name violates a type-specific rule (e.g. `cpan` containing `::`, `chrome-extension` non-`[a-p]{32}`).
+    InvalidTypeSpecificName,
+    /// Package version violates a type-specific rule (e.g. `chrome-extension` non-numeric version).
+    InvalidTypeSpecificVersion,
+    /// Strict ECMA-427 mode rejected leading slashes immediately after `pkg:`.
+    RedundantSchemeSlashes,
+}
+
+/// Format a `PurlError` as a human-readable diagnostic message.
+pub fn PurlError.format(e: PurlError) -> str {
+    match e {
+        .MissingScheme => "PURL is missing required scheme delimiter ':'",
+        .InvalidScheme => "PURL scheme must be 'pkg'",
+        .MissingType => "PURL is missing required package type",
+        .InvalidType => "PURL package type contains invalid characters or does not start with an ASCII letter",
+        .MissingName => "PURL is missing required package name",
+        .InvalidPercentEncoding { at } => "PURL contains malformed percent-encoding at byte offset ${at}",
+        .InvalidUtf8 { at } => "PURL percent-decoded bytes are not valid UTF-8 at byte offset ${at}",
+        .InvalidSubpathSlash => "PURL decoded subpath segment must not contain '/'",
+        .InvalidQualifierFormat => "PURL qualifier must be formatted as 'key=value'",
+        .InvalidQualifierKey => "PURL qualifier key must start with an ASCII letter and use only [a-z0-9._-]",
+        .UppercaseQualifierKey => "PURL qualifier key must be lowercase in strict ECMA-427 mode",
+        .DuplicateQualifierKey => "PURL contains duplicate qualifier key",
+        .NamespaceRequired => "PURL type requires a non-empty namespace",
+        .NamespaceProhibited => "PURL type prohibits a namespace",
+        .InvalidNamespaceSegment => "PURL decoded namespace segment must not contain '/'",
+        .RequiredQualifierMissing => "PURL type requires a mandatory qualifier that was not provided",
+        .InvalidTypeSpecificName => "PURL name violates type-specific validation rules",
+        .InvalidTypeSpecificVersion => "PURL version violates type-specific validation rules",
+        .RedundantSchemeSlashes => "PURL has redundant '/' after 'pkg:' in strict ECMA-427 mode",
+    }
+}
+
+/// Errors returned while parsing or validating NIST CPE 2.3 identifiers (FS, URI 2.2, or WFN bindings).
+@derive(Copy, Eq, Show)
+pub enum CpeError {
+    /// Input does not begin with a valid CPE binding prefix (`cpe:2.3:`, `cpe:/`, or `wfn:[`).
+    InvalidPrefix,
+    /// Formatted string or URI binding had an unexpected number of colon-delimited fields.
+    InvalidFieldCount { pub expected: u64, pub found: u64 },
+    /// Part attribute must be `a`, `o`, `h`, `*` (`ANY`), or `-` (`NA`).
+    InvalidPart,
+    /// Invalid or trailing backslash escape at byte offset `at`.
+    InvalidEscape { pub at: u64 },
+    /// Unquoted disallowed byte encountered at byte offset `at`.
+    InvalidUnquotedChar { pub byte: u8, pub at: u64 },
+    /// Misplaced wildcard (`*` or `?`) in attribute value string at byte offset `at`.
+    InvalidWildcard { pub at: u64 },
+    /// Malformed or disallowed percent-encoding in CPE 2.2 URI binding at byte offset `at`.
+    InvalidPercentEncoding { pub at: u64 },
+    /// Packed `~edition~sw_edition~target_sw~target_hw~other` URI field did not contain exactly 5 components.
+    InvalidPackedEdition,
+    /// Syntax error while parsing a `wfn:[...]` binding at byte offset `at`.
+    InvalidWfnSyntax { pub at: u64 },
+    /// Unknown attribute name inside a `wfn:[...]` binding.
+    UnknownWfnAttribute,
+    /// Duplicate attribute key inside a `wfn:[...]` binding.
+    DuplicateWfnAttribute,
+}
+
+/// Format a `CpeError` as a human-readable diagnostic message.
+pub fn CpeError.format(e: CpeError) -> str {
+    match e {
+        .InvalidPrefix => "CPE string must start with 'cpe:2.3:', 'cpe:/', or 'wfn:['",
+        .InvalidFieldCount { expected, found } => "CPE binding expected ${expected} fields, found ${found}",
+        .InvalidPart => "CPE part attribute must be 'a', 'o', 'h', '*', or '-'",
+        .InvalidEscape { at } => "CPE contains invalid backslash escape at byte offset ${at}",
+        .InvalidUnquotedChar { byte, at } => "CPE contains invalid unquoted byte ${byte} at offset ${at}",
+        .InvalidWildcard { at } => "CPE contains misplaced wildcard at byte offset ${at}",
+        .InvalidPercentEncoding { at } => "CPE URI binding contains invalid percent-encoding at byte offset ${at}",
+        .InvalidPackedEdition => "CPE URI packed edition field must have exactly 5 tilde-delimited components",
+        .InvalidWfnSyntax { at } => "CPE WFN binding syntax error at byte offset ${at}",
+        .UnknownWfnAttribute => "CPE WFN binding contains unknown attribute name",
+        .DuplicateWfnAttribute => "CPE WFN binding contains duplicate attribute",
+    }
+}
+
+/// Errors returned while parsing CVE, GHSA, or OSV vulnerability reference strings.
+@derive(Copy, Eq, Show)
+pub enum VulnRefError {
+    /// Input vulnerability identifier is empty.
+    Empty,
+    /// Identifier does not start with a valid uppercase ASCII prefix.
+    UnknownPrefix,
+    /// CVE year is invalid (must be 4 ASCII digits, >= 1999).
+    InvalidYear,
+    /// CVE numeric sequence is invalid (must be >= 4 ASCII digits, non-zero).
+    InvalidSequence,
+    /// Identifier structure or character set is malformed.
+    InvalidFormat,
+}
+
+/// Format a `VulnRefError` as a human-readable diagnostic message.
+pub fn VulnRefError.format(e: VulnRefError) -> str {
+    match e {
+        .Empty => "vulnerability reference string must not be empty",
+        .UnknownPrefix => "vulnerability reference has an invalid or unsupported prefix",
+        .InvalidYear => "CVE year must be a 4-digit year >= 1999",
+        .InvalidSequence => "CVE sequence number must be at least 4 ASCII digits",
+        .InvalidFormat => "vulnerability reference does not match expected format",
+    }
+}

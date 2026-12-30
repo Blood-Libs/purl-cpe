@@ -1,0 +1,229 @@
+/// NIST IR 7695 (CPE 2.3 Naming Specification) conformance tests:
+/// bidirectional FS <-> URI <-> WFN bindings, Table 6-1 quoting/unquoting of all special characters,
+/// packed `~edition~sw_edition~target_sw~target_hw~other`, wildcards, error cases, and zero-alloc proofs.
+namespace purl_cpe
+
+test "NIST IR 7695 official examples roundtrip across FS, URI 2.2, and WFN" {
+    // Example 1: Microsoft Internet Explorer 8.0.6001 beta (NIST IR 7695 §6.1 & §6.2)
+    let ie_fs: str = "cpe:2.3:a:microsoft:internet_explorer:8.0.6001:beta:*:*:*:*:*:*"
+    let ie_uri: str = "cpe:/a:microsoft:internet_explorer:8.0.6001:beta"
+    let ie_wfn: str = "wfn:[part=\"a\",vendor=\"microsoft\",product=\"internet_explorer\",version=\"8\\.0\\.6001\",update=\"beta\"]"
+
+    let c1: Cpe = Cpe.parse_fs(ie_fs)?
+    assert c1.part == .Application
+    assert c1.vendor == .Value("microsoft")
+    assert c1.product == .Value("internet_explorer")
+    assert c1.version == .Value("8\\.0\\.6001")
+    assert c1.update == .Value("beta")
+    assert c1.edition == .Any
+    assert c1.to_fs() == ie_fs
+    assert c1.to_uri() == ie_uri
+    assert c1.to_wfn() == ie_wfn
+    assert Cpe.parse_uri(ie_uri)? == c1
+    assert Cpe.parse_wfn(ie_wfn)? == c1
+    assert Cpe.parse(ie_fs)? == c1
+    assert Cpe.parse(ie_uri)? == c1
+    assert Cpe.parse(ie_wfn)? == c1
+
+    // Example 2: HP Insight Diagnostics with NA update + packed extended attributes (NIST IR 7695 §6.1.2.3)
+    let hp_fs: str = "cpe:2.3:a:hp:insight_diagnostics:7.4.0.1570:-:*:*:online:win2003:x64:*"
+    let hp_uri: str = "cpe:/a:hp:insight_diagnostics:7.4.0.1570:-:~~online~win2003~x64~"
+    let hp_wfn: str = "wfn:[part=\"a\",vendor=\"hp\",product=\"insight_diagnostics\",version=\"7\\.4\\.0\\.1570\",update=NA,sw_edition=\"online\",target_sw=\"win2003\",target_hw=\"x64\"]"
+
+    let c2: Cpe = Cpe.parse_fs(hp_fs)?
+    assert c2.update == .Na
+    assert c2.edition == .Any
+    assert c2.sw_edition == .Value("online")
+    assert c2.target_sw == .Value("win2003")
+    assert c2.target_hw == .Value("x64")
+    assert c2.other == .Any
+    assert c2.to_fs() == hp_fs
+    assert c2.to_uri() == hp_uri
+    assert c2.to_wfn() == hp_wfn
+    assert Cpe.parse_uri(hp_uri)? == c2
+    assert Cpe.parse_wfn(hp_wfn)? == c2
+
+    // Example 3: Special characters + escaped backslash + dollar + packed edition (NIST IR 7695 §6.2.2)
+    let sp_fs: str = "cpe:2.3:a:foo\\\\bar:big\\$$money:2010:*:*:*:special:ipod_touch:80gb:*"
+    let sp_uri: str = "cpe:/a:foo%5cbar:big%24money:2010::~~special~ipod_touch~80gb~"
+    let c3: Cpe = Cpe.parse_fs(sp_fs)?
+    assert c3.vendor == .Value("foo\\\\bar")
+    assert c3.vendor.to_raw() == "foo\\bar"
+    assert c3.product == .Value("big\\$$money")
+    assert c3.product.to_raw() == "big$$money"
+    assert c3.to_uri() == sp_uri
+    assert Cpe.parse_uri(sp_uri)? == c3
+    assert Cpe.parse_wfn(c3.to_wfn())? == c3
+    assert Cpe.parse_wfn(c3.to_wfn_full())? == c3
+}
+
+test "NIST IR 7695 Table 6-1 complete special character quoting/unquoting across all 3 bindings" {
+    // Test every printable ASCII punctuation character from '!' (0x21) to '~' (0x7E)
+    let fs1: str = "cpe:2.3:a:a\\!b\\\"c\\#d\\$$e\\%f\\&g\\'h\\(i\\)j\\*k\\+l\\,m-n.o\\/p:q\\:r\\;s\\<t\\=u\\>v\\?w\\@x\\[y\\\\z\\]:1\\^2_3\\`4\\{5\\|6\\}7\\~8:*:*:*:*:*:*:*"
+    let c: Cpe = Cpe.parse_fs(fs1)?
+    assert c.to_fs() == fs1
+    let uri: str = c.to_uri()
+    assert uri == "cpe:/a:a%21b%22c%23d%24e%25f%26g%27h%28i%29j%2ak%2bl%2cm-n.o%2fp:q%3ar%3bs%3ct%3du%3ev%3fw%40x%5by%5cz%5d:1%5e2_3%604%7b5%7c6%7d7%7e8"
+    assert Cpe.parse_uri(uri)? == c
+    let wfn: str = c.to_wfn()
+    assert Cpe.parse_wfn(wfn)? == c
+
+    // Escaped backslash immediately before delimiter ':' (`foo\\:bar` = two fields, NOT escaped colon!)
+    let c_bs: Cpe = Cpe.parse_fs("cpe:2.3:a:foo\\\\:bar:*:*:*:*:*:*:*:*")?
+    assert c_bs.vendor == .Value("foo\\\\")
+    assert c_bs.product == .Value("bar")
+    assert c_bs.to_fs() == "cpe:2.3:a:foo\\\\:bar:*:*:*:*:*:*:*:*"
+    assert c_bs.to_uri() == "cpe:/a:foo%5c:bar"
+    assert Cpe.parse_uri(c_bs.to_uri())? == c_bs
+
+    // Literal single hyphen `\-` vs logical `NA` `-` across all 3 bindings
+    let c_hyph: Cpe = Cpe.parse_fs("cpe:2.3:a:vendor:prod:\\-:-:*:*:*:*:*:*")?
+    assert c_hyph.version == .Value("\\-")
+    assert c_hyph.update == .Na
+    assert c_hyph.to_fs() == "cpe:2.3:a:vendor:prod:\\-:-:*:*:*:*:*:*"
+    assert c_hyph.to_uri() == "cpe:/a:vendor:prod:%2d:-"
+    assert Cpe.parse_uri(c_hyph.to_uri())? == c_hyph
+    assert Cpe.parse_wfn(c_hyph.to_wfn())? == c_hyph
+}
+
+test "NIST IR 7695 wildcards (%01, %02), all-ANY, language, and legacy edition roundtrips" {
+    let w: Cpe = Cpe.parse_fs("cpe:2.3:o:*linux*:kernel:?5.15*:??:pro:en-us:*:*:*:*")?
+    assert w.part == .OperatingSystem
+    assert w.vendor == .Value("*linux*")
+    assert w.vendor.has_wildcards()
+    assert w.product == .Value("kernel")
+    assert !w.product.has_wildcards()
+    assert w.version == .Value("?5\\.15*")
+    assert w.update == .Value("??")
+    assert w.edition == .Value("pro")
+    assert w.language == .Value("en\\-us")
+    assert w.to_uri() == "cpe:/o:%02linux%02:kernel:%015.15%02:%01%01:pro:en-us"
+    assert Cpe.parse_uri(w.to_uri())? == w
+    assert Cpe.parse_wfn(w.to_wfn())? == w
+
+    // All-ANY CPE across all 3 bindings
+    let any_cpe: Cpe = Cpe.any()
+    assert any_cpe.to_fs() == "cpe:2.3:*:*:*:*:*:*:*:*:*:*:*"
+    assert any_cpe.to_uri() == "cpe:/"
+    assert any_cpe.to_wfn() == "wfn:[]"
+    assert Cpe.parse_fs("cpe:2.3:*:*:*:*:*:*:*:*:*:*:*")? == any_cpe
+    assert Cpe.parse_uri("cpe:/")? == any_cpe
+    assert Cpe.parse_wfn("wfn:[]")? == any_cpe
+    assert Cpe.parse_wfn("wfn:[part=ANY,vendor=ANY]")? == any_cpe
+
+    // Hardware part + NA part
+    let hw: Cpe = Cpe.parse_fs("cpe:2.3:h:cisco:catalyst_2960:*:*:*:*:*:*:*:*")?
+    assert hw.part == .Hardware
+    assert Cpe.parse_uri("cpe:/h:cisco:catalyst_2960")? == hw
+    let na_part: Cpe = Cpe.parse_fs("cpe:2.3:-:-:-:-:-:-:-:-:-:-:-")?
+    assert na_part.part == .Na
+    assert na_part.to_uri() == "cpe:/-:-:-:-:-:~-~-~-~-~-:-"
+    assert Cpe.parse_uri(na_part.to_uri())? == na_part
+}
+
+test "CpeBuilder and CpeValue helpers" {
+    let built: Cpe = CpeBuilder.new()
+        .part(.Application)
+        .vendor("Apache Software")
+        .product("Log4j 2.x")
+        .version("2.14.1")
+        .update_val(.Na)
+        .edition("core")
+        .language("en-us")
+        .sw_edition("enterprise")
+        .target_sw("java")
+        .target_hw("x64")
+        .other("r1")
+        .build()
+    assert built.vendor == .Value("Apache_Software")
+    assert built.product == .Value("Log4j_2\\.x")
+    assert built.to_fs() == "cpe:2.3:a:Apache_Software:Log4j_2.x:2.14.1:-:core:en-us:enterprise:java:x64:r1"
+    assert Cpe.parse_uri(built.to_uri())? == built
+    assert Cpe.parse_wfn(built.to_wfn())? == built
+
+    assert CpePart.from_code("A")? == .Application
+    assert CpePart.from_code("o")? == .OperatingSystem
+    assert CpePart.from_code("h")? == .Hardware
+    assert CpePart.from_code("*")? == .Any
+    assert CpePart.from_code("-")? == .Na
+    assert (try CpePart.from_code("x")) is .Err(.InvalidPart)
+
+    assert CpeValue.from_wfn("*")? == .Any
+    assert CpeValue.from_wfn("8\\.0\\*")? == .Value("8\\.0\\*")
+    assert (try CpeValue.from_wfn("a*b")) is .Err(.InvalidWildcard { .. })
+    assert CpeValue.Any.to_raw() == "*"
+    assert CpeValue.Na.to_raw() == "-"
+}
+
+test "CPE invalid inputs rejected cleanly across FS, URI, and WFN" {
+    // Bad prefixes
+    assert (try Cpe.parse("not-a-cpe")) is .Err(.InvalidPrefix)
+    assert (try Cpe.parse_fs("cpe:/a:v:p")) is .Err(.InvalidPrefix)
+    assert (try Cpe.parse_uri("cpe:2.3:a:v:p:*:*:*:*:*:*:*:*")) is .Err(.InvalidPrefix)
+    assert (try Cpe.parse_wfn("wfn:[part=\"a\"")) is .Err(.InvalidPrefix)
+
+    // Field counts
+    assert (try Cpe.parse_fs("cpe:2.3:a:v:p:1.0")) is .Err(.InvalidFieldCount { expected: 11u64, found: 4u64 })
+    assert (try Cpe.parse_fs("cpe:2.3:a:v:p:1:2:3:4:5:6:7:8:9")) is .Err(.InvalidFieldCount { .. })
+    assert (try Cpe.parse_uri("cpe:/a:b:c:d:e:f:g:h")) is .Err(.InvalidFieldCount { .. })
+
+    // Invalid part
+    assert (try Cpe.parse_fs("cpe:2.3:x:v:p:*:*:*:*:*:*:*:*")) is .Err(.InvalidPart)
+    assert (try Cpe.parse_uri("cpe:/z:v:p")) is .Err(.InvalidPart)
+    assert (try Cpe.parse_wfn("wfn:[part=\"z\"]")) is .Err(.InvalidPart)
+
+    // Invalid escapes and unquoted chars
+    assert (try Cpe.parse_fs("cpe:2.3:a:v\\a:p:*:*:*:*:*:*:*:*")) is .Err(.InvalidEscape { .. })
+    assert (try Cpe.parse_fs("cpe:2.3:a:v:p:*:*:*:*:*:*:*:\\")) is .Err(.InvalidEscape { .. })
+    assert (try Cpe.parse_fs("cpe:2.3:a:bad space:p:*:*:*:*:*:*:*:*")) is .Err(.InvalidUnquotedChar { .. })
+    assert (try Cpe.parse_fs("cpe:2.3:a:bad/slash:p:*:*:*:*:*:*:*:*")) is .Err(.InvalidUnquotedChar { .. })
+    assert (try Cpe.parse_wfn("wfn:[vendor=\"unquoted-hyphen\"]")) is .Err(.InvalidUnquotedChar { .. })
+
+    // Invalid wildcard placements (**, *?, ?*, internal a*b, a?b)
+    assert (try Cpe.parse_fs("cpe:2.3:a:**:p:*:*:*:*:*:*:*:*")) is .Err(.InvalidWildcard { .. })
+    assert (try Cpe.parse_fs("cpe:2.3:a:*?foo:p:*:*:*:*:*:*:*:*")) is .Err(.InvalidWildcard { .. })
+    assert (try Cpe.parse_fs("cpe:2.3:a:?*foo:p:*:*:*:*:*:*:*:*")) is .Err(.InvalidWildcard { .. })
+    assert (try Cpe.parse_fs("cpe:2.3:a:a*b:p:*:*:*:*:*:*:*:*")) is .Err(.InvalidWildcard { .. })
+    assert (try Cpe.parse_fs("cpe:2.3:a:a?b:p:*:*:*:*:*:*:*:*")) is .Err(.InvalidWildcard { .. })
+
+    // Invalid URI percent-encoding and packed edition
+    assert (try Cpe.parse_uri("cpe:/a:v%2:p")) is .Err(.InvalidPercentEncoding { .. })
+    assert (try Cpe.parse_uri("cpe:/a:v%41:p")) is .Err(.InvalidPercentEncoding { .. })
+    assert (try Cpe.parse_uri("cpe:/a:v:p:1:u:~only~three~parts")) is .Err(.InvalidPackedEdition)
+
+    // WFN unknown/duplicate attribute and syntax errors
+    assert (try Cpe.parse_wfn("wfn:[bogus=\"a\"]")) is .Err(.UnknownWfnAttribute)
+    assert (try Cpe.parse_wfn("wfn:[part=\"a\",part=\"o\"]")) is .Err(.DuplicateWfnAttribute)
+    assert (try Cpe.parse_wfn("wfn:[part=\"a\",]")) is .Err(.InvalidWfnSyntax { .. })
+    assert (try Cpe.parse_wfn("wfn:[vendor=\"unterminated]")) is .Err(.InvalidWfnSyntax { .. })
+
+    // Error formatting coverage
+    assert CpeError.InvalidPrefix.format().contains("cpe:2.3:")
+    assert CpeError.InvalidFieldCount { expected: 11u64, found: 3u64 }.format().contains("11")
+    assert CpeError.InvalidPart.format().contains("part")
+    assert CpeError.InvalidEscape { at: 4u64 }.format().contains("4")
+    assert CpeError.InvalidUnquotedChar { byte: 32u8, at: 5u64 }.format().contains("32")
+    assert CpeError.InvalidWildcard { at: 6u64 }.format().contains("6")
+    assert CpeError.InvalidPercentEncoding { at: 7u64 }.format().contains("7")
+    assert CpeError.InvalidPackedEdition.format().contains("5")
+    assert CpeError.InvalidWfnSyntax { at: 8u64 }.format().contains("8")
+    assert CpeError.UnknownWfnAttribute.format().contains("unknown")
+    assert CpeError.DuplicateWfnAttribute.format().contains("duplicate")
+}
+
+@budget(max_heap_allocs: 0)
+priv fn zero_alloc_cpe_validators() -> bool {
+    let ok1: bool = is_valid_cpe_fs("cpe:2.3:a:hp:insight_diagnostics:7.4.0.1570:-:*:*:online:win2003:x64:*")
+    let ok2: bool = is_valid_cpe_uri("cpe:/a:hp:insight_diagnostics:7.4.0.1570:-:~~online~win2003~x64~")
+    let ok3: bool = is_valid_cpe_wfn("wfn:[part=\"a\",vendor=\"microsoft\",product=\"internet_explorer\",version=\"8\\.0\\.6001\"]")
+    let ok4: bool = is_valid_cpe("cpe:2.3:a:microsoft:internet_explorer:8.0.6001:beta:*:*:*:*:*:*")
+    let bad1: bool = !is_valid_cpe_fs("cpe:2.3:a:a*b:p:*:*:*:*:*:*:*:*")
+    let bad2: bool = !is_valid_cpe_uri("cpe:/a:v:p:1:u:~bad~pack")
+    let bad3: bool = !is_valid_cpe_wfn("wfn:[part=\"a\",part=\"o\"]")
+    let bad4: bool = !is_valid_cpe("garbage")
+    ok1 && ok2 && ok3 && ok4 && bad1 && bad2 && bad3 && bad4
+}
+
+test "is_valid_cpe_fs, is_valid_cpe_uri, is_valid_cpe_wfn, and is_valid_cpe execute with zero heap allocations" {
+    assert zero_alloc_cpe_validators()
+}

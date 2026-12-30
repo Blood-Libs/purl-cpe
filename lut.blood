@@ -1,0 +1,351 @@
+/// 256-byte O(1) lookup tables, ASCII byte classifiers, zero-allocation UTF-8/percent-encoding
+/// validators, and shared low-level text helpers for `purl_cpe`.
+namespace purl_cpe
+
+/// Invalid sentinel byte returned by 256-byte decode lookup tables.
+priv const LUT_INVALID: u8 = 255u8
+
+/// Uppercase hexadecimal encoding table (`0-9A-F`) used for canonical PURL percent-encoding.
+priv const HEX_UPPER: [u8; 16] = [
+    48u8, 49u8, 50u8, 51u8, 52u8, 53u8, 54u8, 55u8,
+    56u8, 57u8, 65u8, 66u8, 67u8, 68u8, 69u8, 70u8,
+]
+
+/// Lowercase hexadecimal encoding table (`0-9a-f`) used for NIST IR 7695 CPE 2.2 URI percent-encoding.
+priv const HEX_LOWER: [u8; 16] = [
+    48u8, 49u8, 50u8, 51u8, 52u8, 53u8, 54u8, 55u8,
+    56u8, 57u8, 97u8, 98u8, 99u8, 100u8, 101u8, 102u8,
+]
+
+/// 256-byte case-insensitive hexadecimal decode table (`0-9`, `A-F`, `a-f` -> `0..15`, else `255`).
+priv const HEX_DECODE: [u8; 256] = [
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    0u8,   1u8,   2u8,   3u8,   4u8,   5u8,   6u8,   7u8,   8u8,   9u8,   255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 10u8,  11u8,  12u8,  13u8,  14u8,  15u8,  255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 10u8,  11u8,  12u8,  13u8,  14u8,  15u8,  255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+]
+
+/// 256-byte LUT for ECMA-427 unreserved characters that are NOT percent-encoded:
+/// `A-Z`, `a-z`, `0-9`, `.`, `-`, `_`, `~`, and `:` (colon is never percent-encoded per Clause 5.4).
+priv const PURL_UNRESERVED_LUT: [u8; 256] = [
+    0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    // 32..47: '-' (45), '.' (46)
+    0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 1u8, 1u8, 0u8,
+    // 48..63: '0'-'9' (48..57), ':' (58)
+    1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    // 64..79: 'A'-'O' (65..79)
+    0u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8,
+    // 80..95: 'P'-'Z' (80..90), '_' (95)
+    1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 0u8, 0u8, 0u8, 0u8, 1u8,
+    // 96..111: 'a'-'o' (97..111)
+    0u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8,
+    // 112..127: 'p'-'z' (112..122), '~' (126)
+    1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 0u8, 0u8, 0u8, 1u8, 0u8,
+    0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+]
+
+/// 256-byte LUT for GitHub Security Advisory (GHSA) body alphabet: `23456789cfghjmpqrvwx` (case-insensitive).
+priv const GHSA_CHAR_LUT: [u8; 256] = [
+    0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    // 48..63: '2'-'9' (50..57)
+    0u8, 0u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    // 64..79: C(67), F(70), G(71), H(72), J(74), M(77)
+    0u8, 0u8, 0u8, 1u8, 0u8, 0u8, 1u8, 1u8, 1u8, 0u8, 1u8, 0u8, 0u8, 1u8, 0u8, 0u8,
+    // 80..95: P(80), Q(81), R(82), V(86), W(87), X(88)
+    1u8, 1u8, 1u8, 0u8, 0u8, 0u8, 1u8, 1u8, 1u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    // 96..111: c(99), f(102), g(103), h(104), j(106), m(109)
+    0u8, 0u8, 0u8, 1u8, 0u8, 0u8, 1u8, 1u8, 1u8, 0u8, 1u8, 0u8, 0u8, 1u8, 0u8, 0u8,
+    // 112..127: p(112), q(113), r(114), v(118), w(119), x(120)
+    1u8, 1u8, 1u8, 0u8, 0u8, 0u8, 1u8, 1u8, 1u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+]
+
+/// Convert an ASCII uppercase byte `A-Z` to lowercase `a-z`; leaves all other bytes unchanged.
+@inline
+priv fn ascii_lower_byte(b: u8) -> u8 {
+    if b >= 65u8 && b <= 90u8 { b + 32u8 } else { b }
+}
+
+/// Convert an ASCII lowercase byte `a-z` to uppercase `A-Z`; leaves all other bytes unchanged.
+@inline
+priv fn ascii_upper_byte(b: u8) -> u8 {
+    if b >= 97u8 && b <= 122u8 { b - 32u8 } else { b }
+}
+
+/// True iff `b` is an ASCII letter (`A-Z` or `a-z`).
+@inline
+priv fn is_ascii_alpha(b: u8) -> bool {
+    (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8)
+}
+
+/// True iff `b` is an ASCII uppercase letter (`A-Z`).
+@inline
+priv fn is_ascii_upper(b: u8) -> bool {
+    b >= 65u8 && b <= 90u8
+}
+
+/// True iff `b` is an ASCII lowercase letter (`a-z`).
+@inline
+priv fn is_ascii_lower(b: u8) -> bool {
+    b >= 97u8 && b <= 122u8
+}
+
+/// True iff `b` is an ASCII decimal digit (`0-9`).
+@inline
+priv fn is_ascii_digit(b: u8) -> bool {
+    b >= 48u8 && b <= 57u8
+}
+
+/// True iff `b` is an ASCII alphanumeric character (`A-Z`, `a-z`, `0-9`).
+@inline
+priv fn is_ascii_alnum(b: u8) -> bool {
+    is_ascii_alpha(b) || is_ascii_digit(b)
+}
+
+/// True iff `b` is printable ASCII punctuation (`0x21..=0x7E`, non-alphanumeric, excluding `_`).
+/// Used by NIST IR 7695 for quotable WFN characters.
+@inline
+priv fn is_cpe_quotable_punct(b: u8) -> bool {
+    b >= 0x21u8 && b <= 0x7Eu8 && !is_ascii_alnum(b) && b != 95u8
+}
+
+/// Zero-allocation exact equality between slice `a[a_lo..a_hi]` and `b`.
+@inline
+priv fn slice_range_eq(a: [u8], a_lo: u64, a_hi: u64, b: [u8]) -> bool {
+    if a_hi - a_lo != b.len { return false }
+    for i in 0u64..b.len {
+        if a[a_lo + i] != b[i] { return false }
+    }
+    true
+}
+
+/// Zero-allocation case-insensitive ASCII equality between `a[a_lo..a_hi]` and lowercase literal `b`.
+@inline
+priv fn slice_range_eq_lower(a: [u8], a_lo: u64, a_hi: u64, lower_b: [u8]) -> bool {
+    if a_hi - a_lo != lower_b.len { return false }
+    for i in 0u64..lower_b.len {
+        if ascii_lower_byte(a[a_lo + i]) != lower_b[i] { return false }
+    }
+    true
+}
+
+/// Zero-allocation case-insensitive ASCII equality between two slices `a[a_lo..a_hi]` and `b[b_lo..b_hi]`.
+@inline
+priv fn slice_ranges_eq_icase(a: [u8], a_lo: u64, a_hi: u64, b: [u8], b_lo: u64, b_hi: u64) -> bool {
+    let n: u64 = a_hi - a_lo
+    if n != b_hi - b_lo { return false }
+    for i in 0u64..n {
+        if ascii_lower_byte(a[a_lo + i]) != ascii_lower_byte(b[b_lo + i]) { return false }
+    }
+    true
+}
+
+/// Zero-allocation check whether `haystack` contains `needle` (case-insensitive ASCII).
+priv fn contains_icase(haystack: [u8], lower_needle: [u8]) -> bool {
+    if lower_needle.len == 0u64 { return true }
+    if haystack.len < lower_needle.len { return false }
+    let limit: u64 = haystack.len - lower_needle.len + 1u64
+    for i in 0u64..limit {
+        let matched: bool = for j in 0u64..lower_needle.len {
+            if ascii_lower_byte(haystack[i + j]) != lower_needle[j] {
+                break false
+            }
+        } else {
+            true
+        }
+        if matched { return true }
+    }
+    false
+}
+
+/// Allocate a lowercased ASCII copy of `s` (non-ASCII bytes preserved unchanged).
+priv fn to_ascii_lowercase(s: str) -> str {
+    let bytes: [u8] = s
+    let has_upper: bool = for i in 0u64..bytes.len {
+        if is_ascii_upper(bytes[i]) {
+            break true
+        }
+    } else {
+        false
+    }
+    if !has_upper { return s.clone() }
+    let b: std.bytes.Bytes = std.bytes.Bytes.with_capacity(bytes.len)
+    for i in 0u64..bytes.len {
+        b.push_byte(ascii_lower_byte(bytes[i]))
+    }
+    // Input was valid UTF-8 and ASCII case folding preserves UTF-8 validity.
+    b.to_str() ?? ""
+}
+
+/// Streaming RFC 3629 UTF-8 state machine for zero-allocation validation of percent-decoded bytes.
+@derive(Copy, Eq)
+priv struct Utf8Stream {
+    priv need: u8,
+    priv min_next: u8,
+    priv max_next: u8,
+}
+
+priv fn Utf8Stream.new() -> Utf8Stream {
+    Utf8Stream { need: 0u8, min_next: 0x80u8, max_next: 0xBFu8 }
+}
+
+/// Feed one decoded octet into the UTF-8 validator; returns `false` on any invalid byte.
+@inline
+priv fn Utf8Stream.push(mut st: Utf8Stream, byte: u8) -> bool {
+    if st.need == 0u8 {
+        if byte <= 0x7Fu8 {
+            return true
+        }
+        if byte >= 0xC2u8 && byte <= 0xDFu8 {
+            st.need = 1u8
+            st.min_next = 0x80u8
+            st.max_next = 0xBFu8
+            return true
+        }
+        if byte == 0xE0u8 {
+            st.need = 2u8
+            st.min_next = 0xA0u8
+            st.max_next = 0xBFu8
+            return true
+        }
+        if (byte >= 0xE1u8 && byte <= 0xECu8) || (byte >= 0xEEu8 && byte <= 0xEFu8) {
+            st.need = 2u8
+            st.min_next = 0x80u8
+            st.max_next = 0xBFu8
+            return true
+        }
+        if byte == 0xEDu8 {
+            st.need = 2u8
+            st.min_next = 0x80u8
+            st.max_next = 0x9Fu8
+            return true
+        }
+        if byte == 0xF0u8 {
+            st.need = 3u8
+            st.min_next = 0x90u8
+            st.max_next = 0xBFu8
+            return true
+        }
+        if byte >= 0xF1u8 && byte <= 0xF3u8 {
+            st.need = 3u8
+            st.min_next = 0x80u8
+            st.max_next = 0xBFu8
+            return true
+        }
+        if byte == 0xF4u8 {
+            st.need = 3u8
+            st.min_next = 0x80u8
+            st.max_next = 0x8Fu8
+            return true
+        }
+        return false
+    }
+    if byte < st.min_next || byte > st.max_next {
+        return false
+    }
+    st.need -= 1u8
+    st.min_next = 0x80u8
+    st.max_next = 0xBFu8
+    true
+}
+
+@inline
+priv fn Utf8Stream.finish(st: Utf8Stream) -> bool {
+    st.need == 0u8
+}
+
+/// Zero-allocation percent-encoding + UTF-8 validation over `bytes[lo..hi]`.
+/// When `forbid_slash` is `true`, rejects any decoded `'/'` (`0x2F`), including `%2F`/`%2f`.
+priv fn validate_pct_utf8_range(bytes: [u8], lo: u64, hi: u64, forbid_slash: bool) -> bool {
+    let st: Utf8Stream = Utf8Stream.new()
+    let i: u64 = lo
+    while i < hi {
+        let b: u8 = bytes[i]
+        let dec: u8 = b
+        if b == 37u8 {
+            if i + 2u64 >= hi { return false }
+            let h1: u8 = HEX_DECODE[bytes[i + 1u64].to_u64()]
+            let h2: u8 = HEX_DECODE[bytes[i + 2u64].to_u64()]
+            if h1 == LUT_INVALID || h2 == LUT_INVALID { return false }
+            dec = (h1 << 4u8) | h2
+            i += 3u64
+        } else {
+            i += 1u64
+        }
+        if forbid_slash && dec == 47u8 { return false }
+        if !st.push(dec) { return false }
+    }
+    st.finish()
+}
+
+/// Percent-decode `bytes[lo..hi]` into a validated UTF-8 `str`.
+priv fn pct_decode_range(bytes: [u8], lo: u64, hi: u64) -> str fails { PurlError } {
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(hi - lo)
+    let i: u64 = lo
+    while i < hi {
+        let b: u8 = bytes[i]
+        if b == 37u8 {
+            if i + 2u64 >= hi {
+                fail .InvalidPercentEncoding { at: i }
+            }
+            let h1: u8 = HEX_DECODE[bytes[i + 1u64].to_u64()]
+            let h2: u8 = HEX_DECODE[bytes[i + 2u64].to_u64()]
+            if h1 == LUT_INVALID || h2 == LUT_INVALID {
+                fail .InvalidPercentEncoding { at: i }
+            }
+            out.push_byte((h1 << 4u8) | h2)
+            i += 3u64
+        } else {
+            out.push_byte(b)
+            i += 1u64
+        }
+    }
+    out.to_str() catch {
+        std.Malformed { at } => fail .InvalidUtf8 { at: lo + at }
+    }
+}
+
+/// Percent-encode UTF-8 string `s` into `out` per ECMA-427 Clause 5.4 (uppercase `%XX`, `:` unencoded).
+/// When `keep_slash` is `true`, `'/'` is preserved as-is (used for `git` multi-segment names).
+priv fn purl_pct_encode_into(mut out: std.text.Builder, s: str, keep_slash: bool) {
+    let bytes: [u8] = s
+    for i in 0u64..bytes.len {
+        let b: u8 = bytes[i]
+        if PURL_UNRESERVED_LUT[b.to_u64()] == 1u8 || (keep_slash && b == 47u8) {
+            out.push_byte(b)
+        } else {
+            out.push_byte(37u8)
+            out.push_byte(HEX_UPPER[(b >> 4u8).to_u64()])
+            out.push_byte(HEX_UPPER[(b & 0x0Fu8).to_u64()])
+        }
+    }
+}

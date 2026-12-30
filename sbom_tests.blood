@@ -1,0 +1,164 @@
+/// SBOM & vulnerability reference tests: RFC 8259 JSON serialization roundtripped through `std.json.Cursor`,
+/// CVE / GHSA / OSV reference parsing and zero-allocation validators, and `purl_to_cpe_candidates` NVD correlation.
+namespace purl_cpe
+
+test "Purl.to_json produces valid RFC 8259 JSON with exact fields" {
+    let p: Purl = Purl.parse("pkg:maven/org.apache.logging.log4j/log4j-core@2.14.1?classifier=sources&type=jar#META-INF/MANIFEST.MF")?
+    let js: str = p.to_json()
+    let cur: std.json.Cursor = std.json.Cursor.new(js)
+    assert cur.field("scheme")?.as_str()? == "pkg"
+    assert cur.field("type")?.as_str()? == "maven"
+    assert cur.field("namespace")?.as_str()? == "org.apache.logging.log4j"
+    assert cur.field("name")?.as_str()? == "log4j-core"
+    assert cur.field("version")?.as_str()? == "2.14.1"
+    assert cur.field("qualifiers")?.field("classifier")?.as_str()? == "sources"
+    assert cur.field("qualifiers")?.field("type")?.as_str()? == "jar"
+    assert cur.field("subpath")?.as_str()? == "META-INF/MANIFEST.MF"
+    assert cur.field("canonical")?.as_str()? == p.to_canonical()
+
+    // Minimal PURL emits explicit JSON nulls for absent optional fields
+    let min_p: Purl = Purl.parse("pkg:cargo/serde")?
+    let min_js: str = min_p.to_json()
+    let c2: std.json.Cursor = std.json.Cursor.new(min_js)
+    assert c2.field("type")?.as_str()? == "cargo"
+    assert c2.field("name")?.as_str()? == "serde"
+    c2.field("namespace")?.as_null()?
+    c2.field("version")?.as_null()?
+    c2.field("qualifiers")?.as_null()?
+    c2.field("subpath")?.as_null()?
+}
+
+test "Cpe.to_json produces valid RFC 8259 JSON with all 11 WFN fields and all 3 bindings" {
+    let c: Cpe = Cpe.parse_fs("cpe:2.3:a:hp:insight_diagnostics:7.4.0.1570:-:*:*:online:win2003:x64:*")?
+    let js: str = c.to_json()
+    let cur: std.json.Cursor = std.json.Cursor.new(js)
+    assert cur.field("part")?.as_str()? == "a"
+    assert cur.field("vendor")?.as_str()? == "hp"
+    assert cur.field("product")?.as_str()? == "insight_diagnostics"
+    assert cur.field("version")?.as_str()? == "7\\.4\\.0\\.1570"
+    assert cur.field("update")?.as_str()? == "-"
+    assert cur.field("edition")?.as_str()? == "*"
+    assert cur.field("sw_edition")?.as_str()? == "online"
+    assert cur.field("target_sw")?.as_str()? == "win2003"
+    assert cur.field("target_hw")?.as_str()? == "x64"
+    assert cur.field("fs")?.as_str()? == c.to_fs()
+    assert cur.field("uri")?.as_str()? == c.to_uri()
+    assert cur.field("wfn")?.as_str()? == c.to_wfn()
+}
+
+test "VulnRef parses CVE, GHSA, and OSV identifiers and serializes to valid JSON" {
+    // CVE: 4-digit, 5-digit, 7-digit, case-insensitive normalization
+    let cve1: VulnRef = VulnRef.parse("cve-2021-44228")?
+    assert cve1 == .Cve { year: 2021u32, sequence: 44228u64, canonical: "CVE-2021-44228" }
+    assert cve1.to_canonical() == "CVE-2021-44228"
+    let cve_cur: std.json.Cursor = std.json.Cursor.new(cve1.to_json())
+    assert cve_cur.field("kind")?.as_str()? == "cve"
+    assert cve_cur.field("year")?.as_u64()? == 2021u64
+    assert cve_cur.field("sequence")?.as_u64()? == 44228u64
+    assert cve_cur.field("id")?.as_str()? == "CVE-2021-44228"
+
+    let cve2: VulnRef = VulnRef.parse("CVE-1999-0001")?
+    assert cve2.to_canonical() == "CVE-1999-0001"
+    let cve3: VulnRef = VulnRef.parse("CVE-2026-1234567")?
+    assert cve3 == .Cve { year: 2026u32, sequence: 1234567u64, canonical: "CVE-2026-1234567" }
+
+    // Invalid CVEs
+    assert (try VulnRef.parse("CVE-1998-0001")) is .Err(.InvalidYear)
+    assert (try VulnRef.parse("CVE-2021-123")) is .Err(.InvalidFormat)
+    assert (try VulnRef.parse("CVE-2021-0000")) is .Err(.InvalidSequence)
+    assert (try VulnRef.parse("CVE-2021-4422a")) is .Err(.InvalidSequence)
+    assert !is_valid_cve("CVE-1998-0001")
+    assert !is_valid_cve("CVE-2021-0000")
+
+    // GHSA: official 20-char unambiguous alphabet [23456789cfghjmpqrvwx]
+    let ghsa: VulnRef = VulnRef.parse("ghsa-JFH8-C2JP-5V3Q")?
+    assert ghsa == .Ghsa { canonical: "GHSA-jfh8-c2jp-5v3q" }
+    assert ghsa.to_canonical() == "GHSA-jfh8-c2jp-5v3q"
+    let gh_cur: std.json.Cursor = std.json.Cursor.new(ghsa.to_json())
+    assert gh_cur.field("kind")?.as_str()? == "ghsa"
+    assert gh_cur.field("id")?.as_str()? == "GHSA-jfh8-c2jp-5v3q"
+
+    // Invalid GHSAs (forbidden ambiguous letters 'a', 'e', 'i', 'l', 'o', '0', '1')
+    assert (try VulnRef.parse("GHSA-aaaa-bbbb-cccc")) is .Err(.InvalidFormat)
+    assert (try VulnRef.parse("GHSA-0123-4567-89cf")) is .Err(.InvalidFormat)
+    assert (try VulnRef.parse("GHSA-jfh8-c2jp")) is .Err(.InvalidFormat)
+    assert !is_valid_ghsa("GHSA-aaaa-bbbb-cccc")
+
+    // OSV advisories across ecosystems
+    let rustsec: VulnRef = VulnRef.parse("rustsec-2023-0001")?
+    assert rustsec == .Osv { prefix: "RUSTSEC", canonical: "RUSTSEC-2023-0001" }
+    let pysec: VulnRef = VulnRef.parse("PYSEC-2022-42")?
+    assert pysec == .Osv { prefix: "PYSEC", canonical: "PYSEC-2022-42" }
+    let go_adv: VulnRef = VulnRef.parse("GO-2024-2687")?
+    assert go_adv == .Osv { prefix: "GO", canonical: "GO-2024-2687" }
+    let rhsa: VulnRef = VulnRef.parse("RHSA-2024:1234")?
+    assert rhsa == .Osv { prefix: "RHSA", canonical: "RHSA-2024:1234" }
+    let osv_cur: std.json.Cursor = std.json.Cursor.new(rustsec.to_json())
+    assert osv_cur.field("kind")?.as_str()? == "osv"
+    assert osv_cur.field("prefix")?.as_str()? == "RUSTSEC"
+
+    // Empty / invalid OSV + error format checks
+    assert (try VulnRef.parse("")) is .Err(.Empty)
+    assert (try VulnRef.parse("123-456")) is .Err(.UnknownPrefix)
+    assert (try VulnRef.parse("BAD-nodigits")) is .Err(.InvalidFormat)
+    assert VulnRefError.Empty.format().contains("empty")
+    assert VulnRefError.UnknownPrefix.format().contains("prefix")
+    assert VulnRefError.InvalidYear.format().contains("1999")
+    assert VulnRefError.InvalidSequence.format().contains("4")
+    assert VulnRefError.InvalidFormat.format().contains("format")
+}
+
+test "purl_to_cpe_candidates correlates SBOM PURLs with real NVD CPE 2.3 entries" {
+    // 1. Maven Log4Shell (`org.apache.logging.log4j/log4j-core@2.14.1`)
+    let log4j: Purl = Purl.parse("pkg:maven/org.apache.logging.log4j/log4j-core@2.14.1")?
+    let cands1: Vec<Cpe> = purl_to_cpe_candidates(log4j)
+    assert cands1.len() >= 3u64
+    assert cands1[0u64].to_fs() == "cpe:2.3:a:apache:log4j-core:2.14.1:*:*:*:*:java:*:*"
+    assert cands1[1u64].to_fs() == "cpe:2.3:a:apache:log4j_core:2.14.1:*:*:*:*:java:*:*"
+    // NVD CPE pattern matches the generated candidate
+    let nvd_log4j: Cpe = Cpe.parse_fs("cpe:2.3:a:apache:log4j_core:2.14.1:*:*:*:*:*:*:*")?
+    assert nvd_log4j.matches(cands1[1u64])
+
+    // 2. Scoped npm (`@angular/core@12.3.1`)
+    let ng: Purl = Purl.parse("pkg:npm/%40angular/core@12.3.1")?
+    let cands2: Vec<Cpe> = purl_to_cpe_candidates(ng)
+    assert cands2[0u64].to_fs() == "cpe:2.3:a:angular:core:12.3.1:*:*:*:*:node.js:*:*"
+    let nvd_ng: Cpe = Cpe.parse_fs("cpe:2.3:a:angular:core:12.3.1:*:*:*:*:node.js:*:*")?
+    assert nvd_ng.matches(cands2[0u64])
+
+    // 3. PyPI (`django@3.2.1`)
+    let django: Purl = Purl.parse("pkg:pypi/Django@3.2.1")?
+    let cands3: Vec<Cpe> = purl_to_cpe_candidates(django)
+    assert cands3[0u64].to_fs() == "cpe:2.3:a:*:django:3.2.1:*:*:*:*:python:*:*"
+    let nvd_django: Cpe = Cpe.parse_fs("cpe:2.3:a:djangoproject:django:3.2.1:*:*:*:*:python:*:*")?
+    assert cands3[0u64].matches(nvd_django)
+
+    // 4. Go (`github.com/gorilla/websocket@1.5.0`)
+    let go_pkg: Purl = Purl.parse("pkg:golang/github.com/gorilla/websocket@1.5.0")?
+    let cands4: Vec<Cpe> = purl_to_cpe_candidates(go_pkg)
+    assert cands4[0u64].to_fs() == "cpe:2.3:a:gorilla:websocket:1.5.0:*:*:*:*:go:*:*"
+
+    // 5. Cargo (`openssl@0.10.55`) & NuGet (`Newtonsoft.Json@13.0.1`)
+    let cargo_pkg: Purl = Purl.parse("pkg:cargo/openssl@0.10.55")?
+    let cands5: Vec<Cpe> = purl_to_cpe_candidates(cargo_pkg)
+    assert cands5[0u64].target_sw == .Value("rust")
+    let nuget_pkg: Purl = Purl.parse("pkg:nuget/Newtonsoft.Json@13.0.1")?
+    let cands6: Vec<Cpe> = purl_to_cpe_candidates(nuget_pkg)
+    assert cands6[0u64].target_sw == .Value("\\.net")
+}
+
+@budget(max_heap_allocs: 0)
+priv fn zero_alloc_vuln_validators() -> bool {
+    is_valid_cve("CVE-2021-44228")
+        && is_valid_cve("cve-1999-0001")
+        && !is_valid_cve("CVE-1998-0001")
+        && !is_valid_cve("CVE-2021-0000")
+        && is_valid_ghsa("GHSA-jfh8-c2jp-5v3q")
+        && is_valid_ghsa("ghsa-2345-6789-cfgh")
+        && !is_valid_ghsa("GHSA-aaaa-bbbb-cccc")
+        && !is_valid_ghsa("GHSA-0000-0000-0000")
+}
+
+test "is_valid_cve and is_valid_ghsa execute with zero heap allocations" {
+    assert zero_alloc_vuln_validators()
+}

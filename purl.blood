@@ -1,0 +1,1008 @@
+/// Package URL (PURL 1.0 / ECMA-427 2nd Edition) parser, canonicalizer, builder, semantic matcher,
+/// and zero-allocation validator (`@budget(max_heap_allocs: 0)`).
+namespace purl_cpe
+
+/// A parsed and normalized Package URL (`pkg:type/namespace/name@version?qualifiers#subpath`).
+///
+/// Invariants maintained by `Purl.parse`, `Purl.parse_strict`, `Purl.from_components`, and `PurlBuilder.build`:
+/// - `scheme` is always `"pkg"`.
+/// - `pkg_type` is lowercase ASCII matching `[a-z][a-z0-9.+-]*`.
+/// - `name` is non-empty and normalized per `pkg_type`'s registered ECMA-427 rules.
+/// - `qualifiers` keys are lowercase, unique, non-empty, sorted lexicographically by key, with non-empty values.
+/// - `subpath` has no leading/trailing `/`, empty segments, `.`, or `..`.
+@derive(Eq, Show)
+pub struct Purl {
+    /// Constant URL scheme (`"pkg"`).
+    pub scheme: str,
+    /// Normalized lowercase package type (e.g. `"maven"`, `"npm"`, `"pypi"`, `"cargo"`).
+    pub pkg_type: str,
+    /// Optional decoded and normalized package namespace.
+    pub r#namespace: Option<str>,
+    /// Required decoded and normalized package name.
+    pub name: str,
+    /// Optional decoded and normalized package version.
+    pub version: Option<str>,
+    /// Sorted list of `(key, value)` qualifier pairs (unique lowercase keys, non-empty values).
+    pub qualifiers: Vec<(str, str)>,
+    /// Optional normalized subpath relative to the package root.
+    pub subpath: Option<str>,
+}
+
+/// Fluent builder for constructing validated, canonical `Purl` instances.
+pub struct PurlBuilder {
+    priv pkg_type: str,
+    priv r#namespace: Option<str>,
+    priv name: str,
+    priv version: Option<str>,
+    priv qualifiers: Vec<(str, str)>,
+    priv subpath: Option<str>,
+}
+
+/// Start building a `Purl` with required `pkg_type` and `name`.
+pub fn PurlBuilder.new(pkg_type: str, name: str) -> PurlBuilder {
+    PurlBuilder {
+        pkg_type: pkg_type.clone(),
+        r#namespace: .None,
+        name: name.clone(),
+        version: .None,
+        qualifiers: Vec.new<(str, str)>(),
+        subpath: .None,
+    }
+}
+
+/// Set the optional `namespace` component.
+pub fn PurlBuilder.r#namespace(move b: PurlBuilder, ns: str) -> PurlBuilder {
+    b.r#namespace = .Some(ns.clone())
+    b
+}
+
+/// Set the optional `version` component.
+pub fn PurlBuilder.version(move b: PurlBuilder, ver: str) -> PurlBuilder {
+    b.version = .Some(ver.clone())
+    b
+}
+
+/// Append a `(key, value)` qualifier pair (empty values are ignored per ECMA-427 Clause 5.6.6).
+pub fn PurlBuilder.qualifier(move b: PurlBuilder, key: str, value: str) -> PurlBuilder {
+    b.qualifiers.push((key.clone(), value.clone()))
+    b
+}
+
+/// Set the optional `subpath` component.
+pub fn PurlBuilder.subpath(move b: PurlBuilder, sp: str) -> PurlBuilder {
+    b.subpath = .Some(sp.clone())
+    b
+}
+
+/// Validate, apply type-specific normalization, and produce a canonical `Purl`.
+pub fn PurlBuilder.build(move b: PurlBuilder) -> Purl fails { PurlError } {
+    Purl.from_components(b.pkg_type, move b.r#namespace, b.name, move b.version, move b.qualifiers, move b.subpath)?
+}
+
+/// Validate raw PURL type bytes `bytes[lo..hi]`.
+/// Lenient mode accepts `[A-Za-z][A-Za-z0-9.+-]*`; strict ECMA-427 mode requires `[a-z][a-z0-9.-]*`.
+priv fn is_valid_purl_type_range(bytes: [u8], lo: u64, hi: u64, strict: bool) -> bool {
+    if lo >= hi { return false }
+    let c0: u8 = bytes[lo]
+    if strict {
+        if !is_ascii_lower(c0) { return false }
+    } else {
+        if !is_ascii_alpha(c0) { return false }
+    }
+    for i in (lo + 1u64)..hi {
+        let c: u8 = bytes[i]
+        let ok: bool = if strict {
+            is_ascii_lower(c) || is_ascii_digit(c) || c == 46u8 || c == 45u8
+        } else {
+            is_ascii_alpha(c) || is_ascii_digit(c) || c == 46u8 || c == 45u8 || c == 43u8
+        }
+        if !ok { return false }
+    }
+    true
+}
+
+/// Validate raw qualifier key bytes `bytes[lo..hi]`.
+/// Returns `0` if valid, `1` if invalid syntax, `2` if rejected solely for uppercase in strict mode.
+priv fn check_qualifier_key_range(bytes: [u8], lo: u64, hi: u64, strict: bool) -> u8 {
+    if lo >= hi { return 1u8 }
+    let has_upper: bool = false
+    let c0: u8 = bytes[lo]
+    if !is_ascii_alpha(c0) { return 1u8 }
+    if is_ascii_upper(c0) { has_upper = true }
+    for i in (lo + 1u64)..hi {
+        let c: u8 = bytes[i]
+        if is_ascii_upper(c) {
+            has_upper = true
+        } else if !is_ascii_lower(c) && !is_ascii_digit(c) && c != 46u8 && c != 45u8 && c != 95u8 {
+            return 1u8
+        }
+    }
+    if strict && has_upper { return 2u8 }
+    0u8
+}
+
+/// Compare two qualifier entries lexicographically by key.
+priv fn cmp_qualifier(a: (str, str), b: (str, str)) -> Ordering {
+    std.Ord.cmp(a.0, b.0)
+}
+
+/// Normalize and validate decoded PURL components according to ECMA-427 and all 45 registered PURL types.
+priv fn finalize_purl(
+    pkg_type_raw: str,
+    namespace_raw: Option<str>,
+    name_raw: str,
+    version_raw: Option<str>,
+    qualifiers_raw: Vec<(str, str)>,
+    subpath_raw: Option<str>,
+    strict: bool,
+) -> Purl fails { PurlError } {
+    let type_bytes: [u8] = pkg_type_raw
+    if type_bytes.len == 0u64 {
+        fail .MissingType
+    }
+    if !is_valid_purl_type_range(type_bytes, 0u64, type_bytes.len, strict) {
+        fail .InvalidType
+    }
+    let pkg_type: str = to_ascii_lowercase(pkg_type_raw)
+    let info: PurlTypeInfo = purl_type_info(pkg_type)
+
+    // Normalize & validate qualifiers
+    let quals: Vec<(str, str)> = Vec.with_capacity<(str, str)>(qualifiers_raw.len())
+    let has_uuid: bool = false
+    let has_tag_id: bool = false
+    let is_databricks: bool = false
+    for idx in 0u64..qualifiers_raw.len() {
+        let entry: view (str, str) = qualifiers_raw.get_view(idx) ?? ("", "")
+        let k_bytes: [u8] = entry.0
+        let k_status: u8 = check_qualifier_key_range(k_bytes, 0u64, k_bytes.len, strict)
+        if k_status == 1u8 { fail .InvalidQualifierKey }
+        if k_status == 2u8 { fail .UppercaseQualifierKey }
+        let k: str = to_ascii_lowercase(entry.0)
+        // Check duplicate key among already-seen qualifiers
+        for j in 0u64..quals.len() {
+            let prev: view (str, str) = quals.get_view(j) ?? ("", "")
+            if prev.0 == k {
+                fail .DuplicateQualifierKey
+            }
+        }
+        if !entry.1.is_empty() {
+            if k == "uuid" { has_uuid = true }
+            if k == "tag_id" { has_tag_id = true }
+            if info.special is .Mlflow && k == "repository_url" {
+                let vb: [u8] = entry.1
+                if contains_icase(vb, "databricks") {
+                    is_databricks = true
+                }
+            }
+            quals.push((k, entry.1.clone()))
+        }
+    }
+    if quals.len() > 1u64 {
+        quals.sort_by(cmp_qualifier)
+    }
+
+    // Normalize namespace (trim leading/trailing '/', drop empty segments)
+    let ns_opt: Option<str> = match namespace_raw {
+        .None => .None,
+        .Some(ns_s) => {
+            let ns_b: [u8] = ns_s
+            let out: std.text.Builder = std.text.Builder.with_capacity(ns_b.len)
+            let count: u64 = 0u64
+            let seg_start: u64 = 0u64
+            for i in 0u64..=ns_b.len {
+                if i == ns_b.len || ns_b[i] == 47u8 {
+                    if i > seg_start {
+                        if count > 0u64 { out.push_byte(47u8) }
+                        out.push_str_range(ns_s, seg_start, i - seg_start)
+                        count += 1u64
+                    }
+                    seg_start = i + 1u64
+                }
+            }
+            if count == 0u64 { .None } else { .Some(out.finish()) }
+        },
+    }
+
+    // Strip leading/trailing '/' on name per how-to-build
+    let nm_b: [u8] = name_raw
+    let nm_lo: u64 = 0u64
+    let nm_hi: u64 = nm_b.len
+    while nm_lo < nm_hi && nm_b[nm_lo] == 47u8 { nm_lo += 1u64 }
+    while nm_hi > nm_lo && nm_b[nm_hi - 1u64] == 47u8 { nm_hi -= 1u64 }
+    if nm_lo >= nm_hi {
+        fail .MissingName
+    }
+    let name_buf: std.text.Builder = std.text.Builder.with_capacity(nm_hi - nm_lo)
+    name_buf.push_str_range(name_raw, nm_lo, nm_hi - nm_lo)
+    let name: str = name_buf.finish()
+
+    // Namespace requirement check
+    match info.namespace_rule {
+        .Required => {
+            if ns_opt.is_none() { fail .NamespaceRequired }
+        },
+        .Prohibited => {
+            if ns_opt.is_some() { fail .NamespaceProhibited }
+        },
+        .Optional => {},
+    }
+
+    // Type-specific case-folding and normalization
+    let git_is_github: bool = false
+    if info.special is .Git {
+        if ns_opt is .Some(ns_v) {
+            let nsb: [u8] = ns_v
+            if slice_range_eq_lower(nsb, 0u64, nsb.len, "github") {
+                git_is_github = true
+            }
+        }
+    }
+    if info.namespace_case_insensitive || git_is_github {
+        if ns_opt is .Some(ns_v) {
+            ns_opt = .Some(to_ascii_lowercase(ns_v))
+        }
+    }
+    if info.special is .Pypi {
+        name = normalize_pypi_name(name)
+    } else if info.special is .Pub {
+        name = normalize_pub_name(name)
+    } else if info.name_case_insensitive || git_is_github || is_databricks {
+        name = to_ascii_lowercase(name)
+    }
+
+    let version: Option<str> = match version_raw {
+        .None => .None,
+        .Some(v_s) => {
+            if v_s.is_empty() {
+                .None
+            } else if info.version_case_insensitive {
+                .Some(to_ascii_lowercase(v_s))
+            } else {
+                .Some(v_s.clone())
+            }
+        },
+    }
+
+    // Type-specific validation hooks
+    match info.special {
+        .Cpan => {
+            if name.contains("::") { fail .InvalidTypeSpecificName }
+        },
+        .ChromeExtension => {
+            let nb: [u8] = name
+            if !is_valid_chrome_ext_name_decoded(nb) { fail .InvalidTypeSpecificName }
+            if version is .Some(vs) {
+                let vb: [u8] = vs
+                if !is_valid_chrome_ext_version_decoded(vb) { fail .InvalidTypeSpecificVersion }
+            }
+        },
+        .Julia => {
+            if !has_uuid { fail .RequiredQualifierMissing }
+        },
+        .Swid => {
+            if !has_tag_id { fail .RequiredQualifierMissing }
+        },
+        _ => {},
+    }
+
+    // Normalize subpath: split on '/', drop empty, '.', and '..'
+    let subpath: Option<str> = match subpath_raw {
+        .None => .None,
+        .Some(sp_s) => {
+            let sp_b: [u8] = sp_s
+            let out: std.text.Builder = std.text.Builder.with_capacity(sp_b.len)
+            let count: u64 = 0u64
+            let seg_start: u64 = 0u64
+            for i in 0u64..=sp_b.len {
+                if i == sp_b.len || sp_b[i] == 47u8 {
+                    let seg_len: u64 = i - seg_start
+                    if seg_len > 0u64 {
+                        let is_dot: bool = seg_len == 1u64 && sp_b[seg_start] == 46u8
+                        let is_dotdot: bool = seg_len == 2u64 && sp_b[seg_start] == 46u8 && sp_b[seg_start + 1u64] == 46u8
+                        if !is_dot && !is_dotdot {
+                            if count > 0u64 { out.push_byte(47u8) }
+                            out.push_str_range(sp_s, seg_start, seg_len)
+                            count += 1u64
+                        }
+                    }
+                    seg_start = i + 1u64
+                }
+            }
+            if count == 0u64 { .None } else { .Some(out.finish()) }
+        },
+    }
+
+    Purl {
+        scheme: "pkg",
+        pkg_type,
+        r#namespace: ns_opt,
+        name,
+        version,
+        qualifiers: quals,
+        subpath,
+    }
+}
+
+/// Internal PURL parser supporting both lenient (`how-to-parse.md`) and strict (ECMA-427 Clause 5) modes.
+priv fn parse_purl_impl(input: str, strict: bool) -> Purl fails { PurlError } {
+    let bytes: [u8] = input
+    let rem_end: u64 = bytes.len
+
+    // 1. Subpath: split once from right on '#'
+    let subpath: Option<str> = .None
+    let hash_pos: u64 = rem_end
+    let i: u64 = rem_end
+    while i > 0u64 {
+        i -= 1u64
+        if bytes[i] == 35u8 {
+            hash_pos = i
+            break
+        }
+    }
+    if hash_pos < rem_end {
+        let sub_lo: u64 = hash_pos + 1u64
+        let sub_hi: u64 = rem_end
+        rem_end = hash_pos
+        let sub_out: std.text.Builder = std.text.Builder.with_capacity(sub_hi - sub_lo)
+        let seg_count: u64 = 0u64
+        let seg_start: u64 = sub_lo
+        for idx in sub_lo..=sub_hi {
+            if idx == sub_hi || bytes[idx] == 47u8 {
+                if idx > seg_start {
+                    let dec: str = pct_decode_range(bytes, seg_start, idx)?
+                    if dec.contains("/") { fail .InvalidSubpathSlash }
+                    if !dec.is_empty() && dec != "." && dec != ".." {
+                        if seg_count > 0u64 { sub_out.push_byte(47u8) }
+                        sub_out.push_str(dec)
+                        seg_count += 1u64
+                    }
+                }
+                seg_start = idx + 1u64
+            }
+        }
+        if seg_count > 0u64 {
+            subpath = .Some(sub_out.finish())
+        }
+    }
+
+    // 2. Qualifiers: split once from right on '?'
+    let qualifiers: Vec<(str, str)> = Vec.new<(str, str)>()
+    let q_pos: u64 = rem_end
+    i = rem_end
+    while i > 0u64 {
+        i -= 1u64
+        if bytes[i] == 63u8 {
+            q_pos = i
+            break
+        }
+    }
+    if q_pos < rem_end {
+        let q_lo: u64 = q_pos + 1u64
+        let q_hi: u64 = rem_end
+        rem_end = q_pos
+        let seen_keys: Vec<str> = Vec.new<str>()
+        let pair_start: u64 = q_lo
+        for idx in q_lo..=q_hi {
+            if idx == q_hi || bytes[idx] == 38u8 {
+                if idx > pair_start {
+                    let eq_pos: u64 = idx
+                    for k_idx in pair_start..idx {
+                        if bytes[k_idx] == 61u8 {
+                            eq_pos = k_idx
+                            break
+                        }
+                    }
+                    if eq_pos == idx { fail .InvalidQualifierFormat }
+                    let k_status: u8 = check_qualifier_key_range(bytes, pair_start, eq_pos, strict)
+                    if k_status == 1u8 { fail .InvalidQualifierKey }
+                    if k_status == 2u8 { fail .UppercaseQualifierKey }
+                    let key_buf: std.text.Builder = std.text.Builder.with_capacity(eq_pos - pair_start)
+                    for k_idx in pair_start..eq_pos {
+                        key_buf.push_byte(ascii_lower_byte(bytes[k_idx]) & 127u8)
+                    }
+                    let key: str = key_buf.finish()
+                    for prev_i in 0u64..seen_keys.len() {
+                        let prev: view str = seen_keys.get_view(prev_i) ?? ""
+                        if prev == key { fail .DuplicateQualifierKey }
+                    }
+                    seen_keys.push(key.clone())
+                    let val: str = pct_decode_range(bytes, eq_pos + 1u64, idx)?
+                    if !val.is_empty() {
+                        qualifiers.push((key, val))
+                    }
+                } else if strict && q_hi > q_lo {
+                    fail .InvalidQualifierFormat
+                }
+                pair_start = idx + 1u64
+            }
+        }
+    }
+
+    // 3. Scheme: split once from left on ':'
+    let colon_pos: u64 = rem_end
+    for idx in 0u64..rem_end {
+        if bytes[idx] == 58u8 {
+            colon_pos = idx
+            break
+        }
+    }
+    if colon_pos == rem_end { fail .MissingScheme }
+    if strict {
+        if !slice_range_eq(bytes, 0u64, colon_pos, "pkg") { fail .InvalidScheme }
+    } else {
+        if !slice_range_eq_lower(bytes, 0u64, colon_pos, "pkg") { fail .InvalidScheme }
+    }
+
+    // Strip leading '/' after scheme ':'
+    let pos: u64 = colon_pos + 1u64
+    if strict && pos < rem_end && bytes[pos] == 47u8 {
+        fail .RedundantSchemeSlashes
+    }
+    while pos < rem_end && bytes[pos] == 47u8 {
+        pos += 1u64
+    }
+
+    // 4. Type: split once from left on '/'
+    let type_slash: u64 = rem_end
+    for idx in pos..rem_end {
+        if bytes[idx] == 47u8 {
+            type_slash = idx
+            break
+        }
+    }
+    if type_slash == rem_end { fail .MissingType }
+    if !is_valid_purl_type_range(bytes, pos, type_slash, strict) { fail .InvalidType }
+    let type_buf: std.text.Builder = std.text.Builder.with_capacity(type_slash - pos)
+    for idx in pos..type_slash {
+        type_buf.push_byte(ascii_lower_byte(bytes[idx]) & 127u8)
+    }
+    let pkg_type: str = type_buf.finish()
+
+    // 5. Version: split once from right on '@' only when '@' appears after the last '/'
+    let body_lo: u64 = type_slash + 1u64
+    let body_hi: u64 = rem_end
+    let last_at: u64 = body_hi
+    let last_slash: u64 = body_hi
+    let k: u64 = body_hi
+    while k > body_lo {
+        k -= 1u64
+        if last_at == body_hi && bytes[k] == 64u8 { last_at = k }
+        if last_slash == body_hi && bytes[k] == 47u8 { last_slash = k }
+        if last_at != body_hi && last_slash != body_hi { break }
+    }
+    let version: Option<str> = .None
+    let has_at_version: bool = last_at != body_hi && (last_slash == body_hi || last_at > last_slash)
+    if has_at_version {
+        let ver_str: str = pct_decode_range(bytes, last_at + 1u64, body_hi)?
+        if !ver_str.is_empty() {
+            version = .Some(ver_str)
+        }
+        body_hi = last_at
+        // Immediately preceding '/' before '@' means an empty name segment (e.g. pkg:maven/@1.3.4)
+        if body_hi <= body_lo || bytes[body_hi - 1u64] == 47u8 {
+            fail .MissingName
+        }
+    } else {
+        while body_hi > body_lo && bytes[body_hi - 1u64] == 47u8 {
+            body_hi -= 1u64
+        }
+        if body_hi <= body_lo { fail .MissingName }
+    }
+
+    // 6. Namespace and name
+    let ns_opt: Option<str> = .None
+    let name: str = ""
+    if pkg_type == "git" {
+        // ECMA-427 git definition: first segment is git host (`namespace`), remainder is `owner/repo` (`name`).
+        let segs: Vec<str> = Vec.new<str>()
+        let seg_start: u64 = body_lo
+        for idx in body_lo..=body_hi {
+            if idx == body_hi || bytes[idx] == 47u8 {
+                if idx > seg_start {
+                    let dec: str = pct_decode_range(bytes, seg_start, idx)?
+                    if dec.contains("/") { fail .InvalidNamespaceSegment }
+                    if !dec.is_empty() {
+                        segs.push(dec)
+                    }
+                }
+                seg_start = idx + 1u64
+            }
+        }
+        if segs.len() < 2u64 {
+            fail .NamespaceRequired
+        }
+        ns_opt = .Some(segs.get_cloned(0u64) ?? "")
+        let nm_out: std.text.Builder = std.text.Builder.new()
+        for s_idx in 1u64..segs.len() {
+            if s_idx > 1u64 { nm_out.push_byte(47u8) }
+            nm_out.push_str(segs.get_view(s_idx) ?? "")
+        }
+        name = nm_out.finish()
+    } else {
+        let name_slash: u64 = body_hi
+        let scan: u64 = body_hi
+        while scan > body_lo {
+            scan -= 1u64
+            if bytes[scan] == 47u8 {
+                name_slash = scan
+                break
+            }
+        }
+        if name_slash == body_hi {
+            name = pct_decode_range(bytes, body_lo, body_hi)?
+        } else {
+            name = pct_decode_range(bytes, name_slash + 1u64, body_hi)?
+            let ns_out: std.text.Builder = std.text.Builder.with_capacity(name_slash - body_lo)
+            let ns_count: u64 = 0u64
+            let seg_start: u64 = body_lo
+            for idx in body_lo..=name_slash {
+                if idx == name_slash || bytes[idx] == 47u8 {
+                    if idx > seg_start {
+                        let dec: str = pct_decode_range(bytes, seg_start, idx)?
+                        if dec.contains("/") { fail .InvalidNamespaceSegment }
+                        if !dec.is_empty() {
+                            if ns_count > 0u64 { ns_out.push_byte(47u8) }
+                            ns_out.push_str(dec)
+                            ns_count += 1u64
+                        }
+                    }
+                    seg_start = idx + 1u64
+                }
+            }
+            if ns_count > 0u64 {
+                ns_opt = .Some(ns_out.finish())
+            }
+        }
+    }
+
+    finalize_purl(pkg_type, ns_opt, name, version, qualifiers, subpath, strict)?
+}
+
+/// Parse a Package URL string per `package-url/purl-spec` (`how-to-parse.md`), normalizing scheme,
+/// type, qualifier keys, percent-encoding, and type-specific rules into canonical form.
+pub fn Purl.parse(input: str) -> Purl fails { PurlError } {
+    parse_purl_impl(input, false)?
+}
+
+/// Strictly parse a Package URL string per ECMA-427 2nd Edition Clause 5:
+/// rejects uppercase scheme/type/qualifier keys, redundant `/` after `pkg:`, and `+` in type.
+pub fn Purl.parse_strict(input: str) -> Purl fails { PurlError } {
+    parse_purl_impl(input, true)?
+}
+
+/// Build and validate a canonical `Purl` from decoded components (`how-to-build.md`).
+pub fn Purl.from_components(
+    pkg_type: str,
+    move ns: Option<str>,
+    name: str,
+    move version: Option<str>,
+    move qualifiers: Vec<(str, str)>,
+    move subpath: Option<str>,
+) -> Purl fails { PurlError } {
+    finalize_purl(pkg_type, ns, name, version, qualifiers, subpath, false)?
+}
+
+/// Append the canonical ECMA-427 string representation of `p` into `out`.
+pub fn Purl.write_canonical(p: Purl, mut out: std.text.Builder) {
+    out.push_str("pkg:")
+    out.push_str(p.pkg_type)
+    out.push_byte(47u8)
+    if p.r#namespace is .Some(ns) {
+        let nsb: [u8] = ns
+        let seg_start: u64 = 0u64
+        for idx in 0u64..=nsb.len {
+            if idx == nsb.len || nsb[idx] == 47u8 {
+                if idx > seg_start {
+                    if seg_start > 0u64 { out.push_byte(47u8) }
+                    let seg_b: std.text.Builder = std.text.Builder.with_capacity(idx - seg_start)
+                    seg_b.push_str_range(ns, seg_start, idx - seg_start)
+                    purl_pct_encode_into(mut out, seg_b.finish(), false)
+                }
+                seg_start = idx + 1u64
+            }
+        }
+        out.push_byte(47u8)
+    }
+    let keep_name_slash: bool = p.pkg_type == "git"
+    purl_pct_encode_into(mut out, p.name, keep_name_slash)
+    if p.version is .Some(ver) {
+        out.push_byte(64u8)
+        purl_pct_encode_into(mut out, ver, false)
+    }
+    if !p.qualifiers.is_empty() {
+        out.push_byte(63u8)
+        for q_idx in 0u64..p.qualifiers.len() {
+            if q_idx > 0u64 { out.push_byte(38u8) }
+            let pair: view (str, str) = p.qualifiers.get_view(q_idx) ?? ("", "")
+            out.push_str(pair.0)
+            out.push_byte(61u8)
+            purl_pct_encode_into(mut out, pair.1, false)
+        }
+    }
+    if p.subpath is .Some(sp) {
+        out.push_byte(35u8)
+        let spb: [u8] = sp
+        let seg_start: u64 = 0u64
+        for idx in 0u64..=spb.len {
+            if idx == spb.len || spb[idx] == 47u8 {
+                if idx > seg_start {
+                    if seg_start > 0u64 { out.push_byte(47u8) }
+                    let seg_b: std.text.Builder = std.text.Builder.with_capacity(idx - seg_start)
+                    seg_b.push_str_range(sp, seg_start, idx - seg_start)
+                    purl_pct_encode_into(mut out, seg_b.finish(), false)
+                }
+                seg_start = idx + 1u64
+            }
+        }
+    }
+}
+
+/// Format `p` as its canonical ECMA-427 Package URL string.
+pub fn Purl.to_canonical(p: Purl) -> str {
+    let out: std.text.Builder = std.text.Builder.with_capacity(64u64)
+    p.write_canonical(mut out)
+    out.finish()
+}
+
+/// Alias for `Purl.to_canonical`.
+pub fn Purl.to_str(p: Purl) -> str {
+    p.to_canonical()
+}
+
+/// Return the qualifier value for `key` (case-insensitive lookup), or `.None` if absent.
+pub fn Purl.qualifier(p: Purl, key: str) -> Option<str> {
+    let kb: [u8] = key
+    for i in 0u64..p.qualifiers.len() {
+        let pair: view (str, str) = p.qualifiers.get_view(i) ?? ("", "")
+        let pb: [u8] = pair.0
+        if slice_ranges_eq_icase(pb, 0u64, pb.len, kb, 0u64, kb.len) {
+            return .Some(pair.1.clone())
+        }
+    }
+    .None
+}
+
+/// Extract individual checksum items from the `checksum` qualifier (split on `,`), per Annex B.3.1.
+pub fn Purl.checksums(p: Purl) -> Vec<str> {
+    let res: Vec<str> = Vec.new<str>()
+    let .Some(raw) = p.qualifier("checksum") else { return res }
+    let bytes: [u8] = raw
+    let start: u64 = 0u64
+    for i in 0u64..=bytes.len {
+        if i == bytes.len || bytes[i] == 44u8 {
+            if i > start {
+                let b: std.text.Builder = std.text.Builder.with_capacity(i - start)
+                b.push_str_range(raw, start, i - start)
+                res.push(b.finish())
+            }
+            start = i + 1u64
+        }
+    }
+    res
+}
+
+/// Return a clone of `p` with `version` cleared (useful for versionless package identity keys).
+pub fn Purl.without_version(p: Purl) -> Purl {
+    Purl {
+        scheme: p.scheme.clone(),
+        pkg_type: p.pkg_type.clone(),
+        r#namespace: p.r#namespace.clone(),
+        name: p.name.clone(),
+        version: .None,
+        qualifiers: p.qualifiers.clone(),
+        subpath: p.subpath.clone(),
+    }
+}
+
+/// Return a clone of `p` with `qualifiers` cleared.
+pub fn Purl.without_qualifiers(p: Purl) -> Purl {
+    Purl {
+        scheme: p.scheme.clone(),
+        pkg_type: p.pkg_type.clone(),
+        r#namespace: p.r#namespace.clone(),
+        name: p.name.clone(),
+        version: p.version.clone(),
+        qualifiers: Vec.new<(str, str)>(),
+        subpath: p.subpath.clone(),
+    }
+}
+
+/// Semantic PURL matching: returns `true` iff `pattern` matches `target`.
+/// - `scheme`, `pkg_type`, `namespace`, and `name` must match identically.
+/// - If `pattern.version` is `.Some(v)`, `target.version` must equal `.Some(v)`; if `.None`, any target version matches.
+/// - Every qualifier in `pattern` must be present in `target` with an identical value.
+/// - If `pattern.subpath` is `.Some(sp)`, `target.subpath` must equal `.Some(sp)`.
+pub fn Purl.matches(pattern: Purl, target: Purl) -> bool {
+    if pattern.scheme != target.scheme { return false }
+    if pattern.pkg_type != target.pkg_type { return false }
+    if pattern.r#namespace != target.r#namespace { return false }
+    if pattern.name != target.name { return false }
+    if pattern.version is .Some(pv) {
+        if target.version is .Some(tv) {
+            if pv != tv { return false }
+        } else {
+            return false
+        }
+    }
+    if pattern.subpath is .Some(psp) {
+        if target.subpath is .Some(tsp) {
+            if psp != tsp { return false }
+        } else {
+            return false
+        }
+    }
+    for i in 0u64..pattern.qualifiers.len() {
+        let pq: view (str, str) = pattern.qualifiers.get_view(i) ?? ("", "")
+        let found: bool = for j in 0u64..target.qualifiers.len() {
+            let tq: view (str, str) = target.qualifiers.get_view(j) ?? ("", "")
+            if tq.0 == pq.0 {
+                if tq.1 != pq.1 { return false }
+                break true
+            }
+        } else {
+            false
+        }
+        if !found { return false }
+    }
+    true
+}
+
+/// Zero-allocation PURL validator shared by `is_valid_purl` and `is_valid_purl_strict`.
+/// Performs exact parity checks against `Purl.parse` / `Purl.parse_strict` with zero heap allocations.
+priv fn is_valid_purl_impl(input: str, strict: bool) -> bool {
+    let bytes: [u8] = input
+    let rem_end: u64 = bytes.len
+
+    // 1. Subpath ('#' from right)
+    let hash_pos: u64 = rem_end
+    let i: u64 = rem_end
+    while i > 0u64 {
+        i -= 1u64
+        if bytes[i] == 35u8 {
+            hash_pos = i
+            break
+        }
+    }
+    if hash_pos < rem_end {
+        let sub_lo: u64 = hash_pos + 1u64
+        let sub_hi: u64 = rem_end
+        rem_end = hash_pos
+        let seg_start: u64 = sub_lo
+        for idx in sub_lo..=sub_hi {
+            if idx == sub_hi || bytes[idx] == 47u8 {
+                if idx > seg_start {
+                    if !validate_pct_utf8_range(bytes, seg_start, idx, true) { return false }
+                }
+                seg_start = idx + 1u64
+            }
+        }
+    }
+
+    // 2. Qualifiers ('?' from right)
+    let q_pos: u64 = rem_end
+    i = rem_end
+    while i > 0u64 {
+        i -= 1u64
+        if bytes[i] == 63u8 {
+            q_pos = i
+            break
+        }
+    }
+    let has_uuid: bool = false
+    let has_tag_id: bool = false
+    if q_pos < rem_end {
+        let q_lo: u64 = q_pos + 1u64
+        let q_hi: u64 = rem_end
+        rem_end = q_pos
+        let pair_start: u64 = q_lo
+        for idx in q_lo..=q_hi {
+            if idx == q_hi || bytes[idx] == 38u8 {
+                if idx > pair_start {
+                    let eq_pos: u64 = idx
+                    for k_idx in pair_start..idx {
+                        if bytes[k_idx] == 61u8 {
+                            eq_pos = k_idx
+                            break
+                        }
+                    }
+                    if eq_pos == idx { return false }
+                    if check_qualifier_key_range(bytes, pair_start, eq_pos, strict) != 0u8 { return false }
+                    if !validate_pct_utf8_range(bytes, eq_pos + 1u64, idx, false) { return false }
+                    // O(k^2) zero-alloc duplicate key scan against all earlier pairs in q_lo..pair_start
+                    let p2_start: u64 = q_lo
+                    for idx2 in q_lo..=pair_start {
+                        if idx2 == pair_start {
+                            break
+                        }
+                        if bytes[idx2] == 38u8 {
+                            if idx2 > p2_start {
+                                let eq2: u64 = idx2
+                                for k2 in p2_start..idx2 {
+                                    if bytes[k2] == 61u8 {
+                                        eq2 = k2
+                                        break
+                                    }
+                                }
+                                if slice_ranges_eq_icase(bytes, pair_start, eq_pos, bytes, p2_start, eq2) {
+                                    return false
+                                }
+                            }
+                            p2_start = idx2 + 1u64
+                        }
+                    }
+                    if idx > eq_pos + 1u64 {
+                        if slice_range_eq_lower(bytes, pair_start, eq_pos, "uuid") { has_uuid = true }
+                        if slice_range_eq_lower(bytes, pair_start, eq_pos, "tag_id") { has_tag_id = true }
+                    }
+                } else if strict && q_hi > q_lo {
+                    return false
+                }
+                pair_start = idx + 1u64
+            }
+        }
+    }
+
+    // 3. Scheme (':' from left)
+    let colon_pos: u64 = rem_end
+    for idx in 0u64..rem_end {
+        if bytes[idx] == 58u8 {
+            colon_pos = idx
+            break
+        }
+    }
+    if colon_pos == rem_end { return false }
+    if strict {
+        if !slice_range_eq(bytes, 0u64, colon_pos, "pkg") { return false }
+    } else {
+        if !slice_range_eq_lower(bytes, 0u64, colon_pos, "pkg") { return false }
+    }
+    let pos: u64 = colon_pos + 1u64
+    if strict && pos < rem_end && bytes[pos] == 47u8 { return false }
+    while pos < rem_end && bytes[pos] == 47u8 { pos += 1u64 }
+
+    // 4. Type ('/' from left)
+    let type_slash: u64 = rem_end
+    for idx in pos..rem_end {
+        if bytes[idx] == 47u8 {
+            type_slash = idx
+            break
+        }
+    }
+    if type_slash == rem_end { return false }
+    if !is_valid_purl_type_range(bytes, pos, type_slash, strict) { return false }
+    let info: PurlTypeInfo = lookup_purl_type_range(bytes, pos, type_slash)
+
+    // 5. Version ('@' from right, only after last '/')
+    let body_lo: u64 = type_slash + 1u64
+    let body_hi: u64 = rem_end
+    let last_at: u64 = body_hi
+    let last_slash: u64 = body_hi
+    let k: u64 = body_hi
+    while k > body_lo {
+        k -= 1u64
+        if last_at == body_hi && bytes[k] == 64u8 { last_at = k }
+        if last_slash == body_hi && bytes[k] == 47u8 { last_slash = k }
+        if last_at != body_hi && last_slash != body_hi { break }
+    }
+    let ver_lo: u64 = 0u64
+    let ver_hi: u64 = 0u64
+    let has_at_version: bool = last_at != body_hi && (last_slash == body_hi || last_at > last_slash)
+    if has_at_version {
+        ver_lo = last_at + 1u64
+        ver_hi = body_hi
+        if !validate_pct_utf8_range(bytes, ver_lo, ver_hi, false) { return false }
+        body_hi = last_at
+        if body_hi <= body_lo || bytes[body_hi - 1u64] == 47u8 { return false }
+    } else {
+        while body_hi > body_lo && bytes[body_hi - 1u64] == 47u8 {
+            body_hi -= 1u64
+        }
+        if body_hi <= body_lo { return false }
+    }
+
+    // 6. Namespace and name
+    let has_ns: bool = false
+    let name_lo: u64 = body_lo
+    let name_hi: u64 = body_hi
+    if info.special is .Git {
+        let seg_count: u64 = 0u64
+        let seg_start: u64 = body_lo
+        for idx in body_lo..=body_hi {
+            if idx == body_hi || bytes[idx] == 47u8 {
+                if idx > seg_start {
+                    if !validate_pct_utf8_range(bytes, seg_start, idx, true) { return false }
+                    seg_count += 1u64
+                }
+                seg_start = idx + 1u64
+            }
+        }
+        if seg_count < 2u64 { return false }
+        has_ns = true
+    } else {
+        let name_slash: u64 = body_hi
+        let scan: u64 = body_hi
+        while scan > body_lo {
+            scan -= 1u64
+            if bytes[scan] == 47u8 {
+                name_slash = scan
+                break
+            }
+        }
+        if name_slash == body_hi {
+            name_lo = body_lo
+            name_hi = body_hi
+            if !validate_pct_utf8_range(bytes, name_lo, name_hi, false) { return false }
+        } else {
+            name_lo = name_slash + 1u64
+            name_hi = body_hi
+            if name_lo >= name_hi { return false }
+            if !validate_pct_utf8_range(bytes, name_lo, name_hi, false) { return false }
+            let ns_count: u64 = 0u64
+            let seg_start: u64 = body_lo
+            for idx in body_lo..=name_slash {
+                if idx == name_slash || bytes[idx] == 47u8 {
+                    if idx > seg_start {
+                        if !validate_pct_utf8_range(bytes, seg_start, idx, true) { return false }
+                        ns_count += 1u64
+                    }
+                    seg_start = idx + 1u64
+                }
+            }
+            has_ns = ns_count > 0u64
+        }
+        // Check that decoded name isn't solely '/' characters (which strip to empty in finalize_purl)
+        let name_non_slash: bool = false
+        let ni: u64 = name_lo
+        while ni < name_hi {
+            let b: u8 = bytes[ni]
+            let dec: u8 = b
+            if b == 37u8 {
+                let h1: u8 = HEX_DECODE[bytes[ni + 1u64].to_u64()]
+                let h2: u8 = HEX_DECODE[bytes[ni + 2u64].to_u64()]
+                dec = (h1 << 4u8) | h2
+                ni += 3u64
+            } else {
+                ni += 1u64
+            }
+            if dec != 47u8 {
+                name_non_slash = true
+                break
+            }
+        }
+        if !name_non_slash { return false }
+    }
+
+    // 7. Type-specific rules
+    match info.namespace_rule {
+        .Required => { if !has_ns { return false } },
+        .Prohibited => { if has_ns { return false } },
+        .Optional => {},
+    }
+    match info.special {
+        .Cpan => {
+            if pct_decoded_contains_double_colon(bytes, name_lo, name_hi) { return false }
+        },
+        .ChromeExtension => {
+            if !is_valid_chrome_ext_name_pct(bytes, name_lo, name_hi) { return false }
+            if ver_hi > ver_lo {
+                if !is_valid_chrome_ext_version_pct(bytes, ver_lo, ver_hi) { return false }
+            }
+        },
+        .Julia => { if !has_uuid { return false } },
+        .Swid => { if !has_tag_id { return false } },
+        _ => {},
+    }
+    true
+}
+
+/// Fast, zero-allocation validator for Package URL strings (lenient / normalizing mode).
+/// Guaranteed to perform zero heap allocations (`@budget(max_heap_allocs: 0)`).
+pub fn is_valid_purl(input: str) -> bool {
+    is_valid_purl_impl(input, false)
+}
+
+/// Fast, zero-allocation strict ECMA-427 validator for Package URL strings.
+/// Guaranteed to perform zero heap allocations (`@budget(max_heap_allocs: 0)`).
+pub fn is_valid_purl_strict(input: str) -> bool {
+    is_valid_purl_impl(input, true)
+}

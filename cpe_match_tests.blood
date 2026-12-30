@@ -1,0 +1,172 @@
+/// NIST IR 7696 (CPE 2.3 Name Matching Specification) conformance tests:
+/// complete Table 6-2 single-attribute matrix, Section 6.3.2 `?` (0-or-1) and `*` wildcard semantics,
+/// escaped logical-character counting, Table 7-1 / 7-2 multi-attribute WFN combination rules,
+/// wildcard-vs-wildcard set inclusion, and `@budget(max_heap_allocs: 0)` proofs.
+namespace purl_cpe
+
+test "NIST IR 7696 Table 6-2 complete single-attribute comparison matrix" {
+    let any_v: CpeValue = .Any
+    let na_v: CpeValue = .Na
+    let foo: CpeValue = .Value("foo")
+    let foo_upper: CpeValue = .Value("FOO")
+    let bar: CpeValue = .Value("bar")
+    let foo_star: CpeValue = .Value("foo*")
+    let bar_star: CpeValue = .Value("bar*")
+
+    // ANY row
+    assert compare_value(any_v, any_v) == .Equal
+    assert compare_value(any_v, na_v) == .Superset
+    assert compare_value(any_v, foo) == .Superset
+    assert compare_value(any_v, foo_star) == .Superset
+
+    // NA row
+    assert compare_value(na_v, any_v) == .Subset
+    assert compare_value(na_v, na_v) == .Equal
+    assert compare_value(na_v, foo) == .Disjoint
+    assert compare_value(na_v, foo_star) == .Disjoint
+
+    // Literal i row (case-insensitive)
+    assert compare_value(foo, any_v) == .Subset
+    assert compare_value(foo, na_v) == .Disjoint
+    assert compare_value(foo, foo) == .Equal
+    assert compare_value(foo, foo_upper) == .Equal
+    assert compare_value(foo, bar) == .Disjoint
+    assert compare_value(foo, foo_star) == .Subset
+    assert compare_value(foo, bar_star) == .Disjoint
+
+    // Wildcard m row
+    assert compare_value(foo_star, any_v) == .Subset
+    assert compare_value(foo_star, na_v) == .Disjoint
+    assert compare_value(foo_star, foo) == .Superset
+    assert compare_value(foo_star, foo_upper) == .Superset
+    assert compare_value(foo_star, bar) == .Disjoint
+    assert compare_value(foo_star, foo_star) == .Equal
+    assert compare_value(foo_star, bar_star) == .Disjoint
+}
+
+test "NIST IR 7696 §6.3.2 wildcard semantics: '?' is 0-or-1 logical char and escaped punctuation counts as 1 char" {
+    // Trailing '?': 0 or 1 char
+    assert compare_avstring("foo?", "foo") == .Superset
+    assert compare_avstring("foo?", "foob") == .Superset
+    assert compare_avstring("foo?", "fooba") == .Disjoint
+
+    // Leading '??': 0, 1, or 2 chars
+    assert compare_avstring("??foo", "foo") == .Superset
+    assert compare_avstring("??foo", "afoo") == .Superset
+    assert compare_avstring("??foo", "abfoo") == .Superset
+    assert compare_avstring("??foo", "abcfoo") == .Disjoint
+
+    // Both ends '?foo??'
+    assert compare_avstring("?foo??", "foo") == .Superset
+    assert compare_avstring("?foo??", "xfooyz") == .Superset
+    assert compare_avstring("?foo??", "xyfooz") == .Disjoint
+    assert compare_avstring("?foo??", "xfooyzw") == .Disjoint
+
+    // Escaped logical character counting: '\-', '\.', '\?', '\*', '\\' each count as ONE logical char!
+    assert compare_avstring("foo?", "foo\\-") == .Superset
+    assert compare_avstring("foo?", "foo\\.") == .Superset
+    assert compare_avstring("foo?", "foo\\?") == .Superset
+    assert compare_avstring("foo?", "foo\\\\") == .Superset
+    assert compare_avstring("foo?", "foo\\-a") == .Disjoint
+    assert compare_avstring("foo??", "foo\\-\\.") == .Superset
+    assert compare_avstring("foo\\??", "foo\\?a") == .Superset
+    assert compare_avstring("foo\\??", "foo\\?") == .Superset
+    assert compare_avstring("foo\\??", "fooab") == .Disjoint
+
+    // Quoted '*' and '?' are literals, NEVER wildcards
+    assert compare_avstring("foo\\*", "foo\\*") == .Equal
+    assert compare_avstring("foo\\*", "foobar") == .Disjoint
+    assert compare_avstring("foo\\?", "foo\\?") == .Equal
+    assert compare_avstring("foo\\?", "foob") == .Disjoint
+
+    // Leading/trailing '*'
+    assert compare_avstring("*foo*", "foo") == .Superset
+    assert compare_avstring("*foo*", "barfoobaz") == .Superset
+    assert compare_avstring("*foo*", "BARFOOBAZ") == .Superset
+    assert compare_avstring("*foo*", "barbaz") == .Disjoint
+    assert compare_avstring("8\\.0*", "8\\.0\\.6001") == .Superset
+    assert compare_avstring("8\\.0*", "8\\.1\\.0") == .Disjoint
+
+    // Pure '?' patterns
+    assert compare_avstring("??", "a") == .Superset
+    assert compare_avstring("??", "ab") == .Superset
+    assert compare_avstring("??", "abc") == .Disjoint
+    assert compare_avstring("??", "\\-\\.") == .Superset
+
+    // Wildcard-vs-wildcard exact inclusion & duality
+    assert compare_avstring("foo?", "foo??") == .Subset
+    assert compare_avstring("foo??", "foo?") == .Superset
+    assert compare_avstring("foo??", "foo*") == .Subset
+    assert compare_avstring("foo*", "foo??") == .Superset
+    assert compare_avstring("foo*", "*foo*") == .Subset
+    assert compare_avstring("*foo*", "foo*") == .Superset
+    assert compare_avstring("foobar", "*foo*") == .Subset
+    assert compare_avstring("*foo*", "*bar*") == .Disjoint
+}
+
+test "NIST IR 7696 Section 7 Table 7-1 & 7-2 multi-attribute WFN matching examples" {
+    // Source more general than target (Superset)
+    let src_gen: Cpe = Cpe.parse_fs("cpe:2.3:a:microsoft:internet_explorer:8.*:*:*:*:*:*:*:*")?
+    let tgt_ie8: Cpe = Cpe.parse_fs("cpe:2.3:a:microsoft:internet_explorer:8.0.6001:beta:*:*:*:*:*:*")?
+    assert cpe_compare(src_gen, tgt_ie8) == .Superset
+    assert src_gen.is_superset(tgt_ie8)
+    assert src_gen.matches(tgt_ie8)
+    assert src_gen.overlaps(tgt_ie8)
+
+    // Swapped: target is Subset of source
+    assert cpe_compare(tgt_ie8, src_gen) == .Subset
+    assert tgt_ie8.is_subset(src_gen)
+    assert !tgt_ie8.matches(src_gen)
+    assert tgt_ie8.overlaps(src_gen)
+
+    // Case-insensitive Equal across bindings
+    let tgt_upper: Cpe = Cpe.parse_uri("cpe:/a:Microsoft:Internet_Explorer:8.0.6001:BETA")?
+    assert cpe_compare(tgt_ie8, tgt_upper) == .Equal
+    assert tgt_ie8.is_equal(tgt_upper)
+    assert tgt_ie8.matches(tgt_upper)
+
+    // NA vs ANY vs Value
+    let with_na: Cpe = Cpe.parse_fs("cpe:2.3:a:microsoft:internet_explorer:8.0.6001:-:*:*:*:*:*:*")?
+    assert cpe_compare(src_gen, with_na) == .Superset
+    assert cpe_compare(tgt_ie8, with_na) == .Disjoint
+    assert tgt_ie8.is_disjoint(with_na)
+    assert !tgt_ie8.overlaps(with_na)
+
+    // Mixed Subset on one attribute + Superset on another => NIST IR 7696 Table 7-2 DISJOINT, but overlaps == true!
+    let a: Cpe = Cpe.parse_fs("cpe:2.3:a:microsoft:*:8.0:*:*:*:*:*:*:*")?
+    let b: Cpe = Cpe.parse_fs("cpe:2.3:a:*:internet_explorer:8.0:*:*:*:*:*:*:*")?
+    assert cpe_compare(a, b) == .Disjoint
+    assert cpe_compare(b, a) == .Disjoint
+    assert !a.matches(b)
+    assert !b.matches(a)
+    assert a.overlaps(b)
+    assert b.overlaps(a)
+
+    // Part mismatch => Disjoint and !overlaps
+    let os_cpe: Cpe = Cpe.parse_fs("cpe:2.3:o:microsoft:windows_10:21h2:*:*:*:*:*:*:*")?
+    assert cpe_compare(src_gen, os_cpe) == .Disjoint
+    assert !src_gen.overlaps(os_cpe)
+}
+
+@budget(max_heap_allocs: 0)
+priv fn zero_alloc_cpe_match_hot_path(a: Cpe, b: Cpe, c: Cpe) -> bool {
+    let r1: CpeRelation = cpe_compare(a, b)
+    let r2: CpeRelation = cpe_compare(b, a)
+    let r3: CpeRelation = cpe_compare(a, c)
+    let m1: bool = a.matches(b)
+    let m2: bool = !b.matches(a)
+    let ov: bool = a.overlaps(b)
+    let av1: CpeRelation = compare_avstring("8\\.0*", "8\\.0\\.6001")
+    let av2: CpeRelation = compare_avstring("foo?", "foo\\-")
+    let av3: CpeRelation = compare_avstring("??bar", "xybar")
+    (r1 is .Superset) && (r2 is .Subset) && (r3 is .Disjoint)
+        && m1 && m2 && ov
+        && (av1 is .Superset) && (av2 is .Superset) && (av3 is .Superset)
+}
+
+test "cpe_compare, compare_avstring, Cpe.matches, and Cpe.overlaps execute with zero heap allocations" {
+    let a: Cpe = Cpe.parse_fs("cpe:2.3:a:microsoft:internet_explorer:8.*:*:*:*:*:*:*:*")?
+    let b: Cpe = Cpe.parse_fs("cpe:2.3:a:microsoft:internet_explorer:8.0.6001:beta:*:*:*:*:*:*")?
+    let c: Cpe = Cpe.parse_fs("cpe:2.3:o:linux:linux_kernel:6.6:*:*:*:*:*:*:*")?
+    assert zero_alloc_cpe_match_hot_path(a, b, c)
+}

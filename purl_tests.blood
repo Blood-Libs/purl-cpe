@@ -1,0 +1,195 @@
+/// Unit tests for `Purl`, `PurlBuilder`, `Purl.matches`, strict ECMA-427 parsing,
+/// UTF-8 percent-encoding edge cases, registered type metadata, error formatting,
+/// and `@budget(max_heap_allocs: 0)` zero-allocation proofs.
+namespace purl_cpe
+
+test "PurlBuilder fluent construction and canonicalization" {
+    let p: Purl = PurlBuilder.new("PYPI", "Django_REST.Framework")
+        .version("3.14.0")
+        .qualifier("file_name", "djangorestframework-3.14.0.tar.gz")
+        .qualifier("checksum", "sha256:abc123,md5:def456")
+        .qualifier("empty_ignored", "")
+        .subpath("/./rest_framework/../rest_framework/views.py/")
+        .build()?
+    assert p.scheme == "pkg"
+    assert p.pkg_type == "pypi"
+    assert p.r#namespace == .None
+    assert p.name == "django-rest-framework"
+    assert p.version == .Some("3.14.0")
+    assert p.subpath == .Some("rest_framework/rest_framework/views.py")
+    assert p.to_canonical() == "pkg:pypi/django-rest-framework@3.14.0?checksum=sha256:abc123%2Cmd5:def456&file_name=djangorestframework-3.14.0.tar.gz#rest_framework/rest_framework/views.py"
+    assert p.to_str() == p.to_canonical()
+    assert p.qualifier("FILE_NAME") == .Some("djangorestframework-3.14.0.tar.gz")
+    assert p.qualifier("missing") == .None
+
+    let csums: Vec<str> = p.checksums()
+    assert csums.len() == 2u64
+    assert csums[0u64] == "sha256:abc123"
+    assert csums[1u64] == "md5:def456"
+
+    let scoped: Purl = PurlBuilder.new("npm", "core")
+        .r#namespace("@babel")
+        .version("7.24.0")
+        .build()?
+    assert scoped.to_canonical() == "pkg:npm/%40babel/core@7.24.0"
+    assert scoped.without_version().to_canonical() == "pkg:npm/%40babel/core"
+    assert p.without_qualifiers().to_canonical() == "pkg:pypi/django-rest-framework@3.14.0#rest_framework/rest_framework/views.py"
+}
+
+test "Purl.matches semantic matching rules" {
+    let any_ver: Purl = Purl.parse("pkg:maven/org.apache.logging.log4j/log4j-core")?
+    let exact: Purl = Purl.parse("pkg:maven/org.apache.logging.log4j/log4j-core@2.14.1?classifier=sources&type=jar#META-INF/MANIFEST.MF")?
+    let other_ver: Purl = Purl.parse("pkg:maven/org.apache.logging.log4j/log4j-core@2.17.1")?
+    let with_qual: Purl = Purl.parse("pkg:maven/org.apache.logging.log4j/log4j-core@2.14.1?classifier=sources")?
+    let wrong_qual: Purl = Purl.parse("pkg:maven/org.apache.logging.log4j/log4j-core@2.14.1?classifier=javadoc")?
+    let with_sub: Purl = Purl.parse("pkg:maven/org.apache.logging.log4j/log4j-core@2.14.1#META-INF/MANIFEST.MF")?
+    let diff_name: Purl = Purl.parse("pkg:maven/org.apache.logging.log4j/log4j-api@2.14.1")?
+
+    assert any_ver.matches(exact)
+    assert any_ver.matches(other_ver)
+    assert !exact.matches(any_ver)
+    assert with_qual.matches(exact)
+    assert !wrong_qual.matches(exact)
+    assert with_sub.matches(exact)
+    assert !with_sub.matches(other_ver)
+    assert !any_ver.matches(diff_name)
+    assert exact.matches(exact)
+}
+
+test "Purl.parse_strict vs Purl.parse (ECMA-427 Clause 5)" {
+    // Lenient accepts uppercase scheme/type/qualifier keys, redundant slashes, and '+' in type
+    let p1: Purl = Purl.parse("PKG:///Maven/org.apache/io@1.0?Classifier=sources")?
+    assert p1.to_canonical() == "pkg:maven/org.apache/io@1.0?classifier=sources"
+    let p2: Purl = Purl.parse("pkg:c++/boost@1.84.0")?
+    assert p2.pkg_type == "c++"
+
+    // Strict rejects each non-canonical form
+    assert (try Purl.parse_strict("PKG:maven/org.apache/io@1.0")) is .Err(.InvalidScheme)
+    assert (try Purl.parse_strict("pkg:///maven/org.apache/io@1.0")) is .Err(.RedundantSchemeSlashes)
+    assert (try Purl.parse_strict("pkg:Maven/org.apache/io@1.0")) is .Err(.InvalidType)
+    assert (try Purl.parse_strict("pkg:c++/boost@1.84.0")) is .Err(.InvalidType)
+    assert (try Purl.parse_strict("pkg:gem/jruby-launcher@1.1.2?Platform=java")) is .Err(.UppercaseQualifierKey)
+    assert (try Purl.parse_strict("pkg:npm/foo@1.0?a=1&&b=2")) is .Err(.InvalidQualifierFormat)
+
+    // Canonical input passes strict mode cleanly
+    let strict_ok: Purl = Purl.parse_strict("pkg:maven/org.apache/io@1.0?classifier=sources")?
+    assert strict_ok == p1
+    assert is_valid_purl_strict("pkg:maven/org.apache/io@1.0?classifier=sources")
+    assert !is_valid_purl_strict("pkg:gem/jruby-launcher@1.1.2?Platform=java")
+}
+
+test "PURL percent-encoding, UTF-8 validation, duplicate qualifiers, and subpath security" {
+    // Valid multi-byte UTF-8 percent-encoded in name, version, qualifier, subpath
+    let utf8: Purl = Purl.parse("pkg:generic/caf%C3%A9@1.0%2B%E2%9C%93?note=%F0%9F%94%92#dir/a%20b")?
+    assert utf8.name == "café"
+    assert utf8.version == .Some("1.0+✓")
+    assert utf8.qualifier("note") == .Some("🔒")
+    assert utf8.subpath == .Some("dir/a b")
+    assert Purl.parse(utf8.to_canonical())? == utf8
+
+    // Malformed percent encoding rejected
+    assert (try Purl.parse("pkg:generic/foo%2")) is .Err(.InvalidPercentEncoding { .. })
+    assert (try Purl.parse("pkg:generic/foo%ZZ")) is .Err(.InvalidPercentEncoding { .. })
+    assert !is_valid_purl("pkg:generic/foo%2")
+    assert !is_valid_purl("pkg:generic/foo%ZZ")
+
+    // Invalid UTF-8 sequences (lone continuation, overlong 2-byte, UTF-16 surrogate ED A0 80, > U+10FFFF F4 90 80 80)
+    assert (try Purl.parse("pkg:generic/bad%80")) is .Err(.InvalidUtf8 { .. })
+    assert (try Purl.parse("pkg:generic/overlong%C0%AF")) is .Err(.InvalidUtf8 { .. })
+    assert (try Purl.parse("pkg:generic/surrogate%ED%A0%80")) is .Err(.InvalidUtf8 { .. })
+    assert (try Purl.parse("pkg:generic/high%F4%90%80%80")) is .Err(.InvalidUtf8 { .. })
+    assert !is_valid_purl("pkg:generic/bad%80")
+    assert !is_valid_purl("pkg:generic/overlong%C0%AF")
+    assert !is_valid_purl("pkg:generic/surrogate%ED%A0%80")
+    assert !is_valid_purl("pkg:generic/high%F4%90%80%80")
+
+    // Duplicate qualifiers (including case-insensitive duplicates) rejected
+    assert (try Purl.parse("pkg:npm/foo@1.0?a=1&a=2")) is .Err(.DuplicateQualifierKey)
+    assert (try Purl.parse("pkg:npm/foo@1.0?a=1&A=2")) is .Err(.DuplicateQualifierKey)
+    assert (try Purl.parse("pkg:npm/foo@1.0?1key=val")) is .Err(.InvalidQualifierKey)
+    assert (try Purl.parse("pkg:npm/foo@1.0?_key=val")) is .Err(.InvalidQualifierKey)
+    assert (try Purl.parse("pkg:npm/foo@1.0?noequals")) is .Err(.InvalidQualifierFormat)
+    assert !is_valid_purl("pkg:npm/foo@1.0?a=1&a=2")
+    assert !is_valid_purl("pkg:npm/foo@1.0?1key=val")
+    assert !is_valid_purl("pkg:npm/foo@1.0?_key=val")
+
+    // Encoded slash in subpath or namespace segment rejected
+    assert (try Purl.parse("pkg:generic/foo#a%2Fb")) is .Err(.InvalidSubpathSlash)
+    assert (try Purl.parse("pkg:generic/ns%2Fpart/foo")) is .Err(.InvalidNamespaceSegment)
+    assert !is_valid_purl("pkg:generic/foo#a%2Fb")
+    assert !is_valid_purl("pkg:generic/ns%2Fpart/foo")
+
+    // Subpath '.' and '..' segments stripped cleanly
+    let sp: Purl = Purl.parse("pkg:generic/foo#///./../a/./b/../c//")?
+    assert sp.subpath == .Some("a/b/c")
+    let sp_empty: Purl = Purl.parse("pkg:generic/foo#./../.")?
+    assert sp_empty.subpath == .None
+
+    // Underscore rejected in PURL type (per ECMA-427 Clause 5.6.2)
+    assert (try Purl.parse("pkg:bad_type/foo")) is .Err(.InvalidType)
+    assert !is_valid_purl("pkg:bad_type/foo")
+}
+
+test "PURL registered type registry covers all 45 ECMA-427 types plus unregistered custom types" {
+    let registered: [str; 45] = [
+        "alpm", "apk", "bazel", "bitbucket", "bitnami", "brew", "cargo", "chrome-extension",
+        "cocoapods", "composer", "conan", "conda", "cpan", "cran", "deb", "docker", "gem",
+        "generic", "git", "github", "golang", "hackage", "hex", "huggingface", "julia",
+        "luarocks", "maven", "mlflow", "nix", "npm", "nuget", "oci", "opam", "otp", "pub",
+        "pypi", "qpkg", "rpm", "spack", "swid", "swift", "vcpkg", "virtual", "vscode-extension", "yocto",
+    ]
+    for i in 0u64..45u64 {
+        assert is_registered_purl_type(registered[i])
+    }
+    assert !is_registered_purl_type("gitlab")
+    assert !is_registered_purl_type("custom-ecosystem")
+    // Unregistered custom type still parses cleanly per ECMA-427 Clause 5.7
+    let custom: Purl = Purl.parse("pkg:gitlab/my-org/my-repo@v1.2.3")?
+    assert custom.pkg_type == "gitlab"
+    assert custom.r#namespace == .Some("my-org")
+    assert custom.name == "my-repo"
+    assert custom.version == .Some("v1.2.3")
+}
+
+test "PurlError.format covers all diagnostic variants" {
+    assert PurlError.MissingScheme.format().contains("':'")
+    assert PurlError.InvalidScheme.format().contains("pkg")
+    assert PurlError.MissingType.format().contains("type")
+    assert PurlError.InvalidType.format().contains("type")
+    assert PurlError.MissingName.format().contains("name")
+    assert PurlError.InvalidPercentEncoding { at: 7u64 }.format().contains("7")
+    assert PurlError.InvalidUtf8 { at: 9u64 }.format().contains("9")
+    assert PurlError.InvalidSubpathSlash.format().contains("'/'")
+    assert PurlError.InvalidQualifierFormat.format().contains("key=value")
+    assert PurlError.InvalidQualifierKey.format().contains("key")
+    assert PurlError.UppercaseQualifierKey.format().contains("lowercase")
+    assert PurlError.DuplicateQualifierKey.format().contains("duplicate")
+    assert PurlError.NamespaceRequired.format().contains("requires")
+    assert PurlError.NamespaceProhibited.format().contains("prohibits")
+    assert PurlError.InvalidNamespaceSegment.format().contains("namespace")
+    assert PurlError.RequiredQualifierMissing.format().contains("mandatory")
+    assert PurlError.InvalidTypeSpecificName.format().contains("name")
+    assert PurlError.InvalidTypeSpecificVersion.format().contains("version")
+    assert PurlError.RedundantSchemeSlashes.format().contains("pkg:")
+}
+
+@budget(max_heap_allocs: 0)
+priv fn zero_alloc_purl_validation_hot_path() -> bool {
+    let ok1: bool = is_valid_purl("pkg:maven/org.apache.xmlgraphics/batik-anim@1.9.1?classifier=sources&repository_url=https:%2F%2Frepo.spring.io%2Frelease#src/Main.java")
+    let ok2: bool = is_valid_purl("pkg:npm/%40babel/core@7.24.0?vcs_url=git%2Bhttps:%2F%2Fgithub.com%2Fbabel%2Fbabel")
+    let ok3: bool = is_valid_purl("pkg:pypi/My.PyPI_.--._Package@1.11.1.dev1")
+    let ok4: bool = is_valid_purl("pkg:chrome-extension/dncgedbnidfkppmdgfgidcepclnokpkb@6.0.2.3611")
+    let ok5: bool = is_valid_purl("pkg:julia/RegisterQD@0.3.1?uuid=ac24ea0c-1830-11e9-18d4-81f172323054")
+    let ok6: bool = is_valid_purl_strict("pkg:deb/debian/curl@7.50.3-1?arch=i386&distro=jessie")
+    let bad1: bool = !is_valid_purl("pkg:bad_type/foo@1.0")
+    let bad2: bool = !is_valid_purl("pkg:npm/foo@1.0?a=1&a=2")
+    let bad3: bool = !is_valid_purl("pkg:swift/Alamofire@5.4.3")
+    let bad4: bool = !is_valid_purl("pkg:cpan/GDT/URI::PackageURL")
+    let bad5: bool = !is_valid_purl_strict("pkg:gem/jruby-launcher@1.1.2?Platform=java")
+    let reg: bool = is_registered_purl_type("maven") && !is_registered_purl_type("gitlab")
+    ok1 && ok2 && ok3 && ok4 && ok5 && ok6 && bad1 && bad2 && bad3 && bad4 && bad5 && reg
+}
+
+test "is_valid_purl, is_valid_purl_strict, and is_registered_purl_type execute with zero heap allocations" {
+    assert zero_alloc_purl_validation_hot_path()
+}

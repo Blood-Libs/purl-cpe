@@ -1,0 +1,9 @@
+/// Pure Blood Package URL (PURL 1.0 / ECMA-427), NIST CPE 2.3 Naming & Name Matching
+/// (NIST IR 7695 / 7696), and CycloneDX / SPDX SBOM vulnerability reference toolkit.
+/// Zero capabilities (`caps: []`), zero `unsafe`, zero external dependencies, 100% freestanding `wasm32-unknown-unknown` compatible.
+Package {
+    name: "purl_cpe"
+    version: "0.1.0"
+    src: "."
+    caps: []
+}

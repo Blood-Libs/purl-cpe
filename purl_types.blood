@@ -1,0 +1,417 @@
+/// Registered ECMA-427 / `package-url/purl-spec` package type metadata,
+/// type-specific normalization rules, and zero-allocation validators for all 45 official PURL types.
+namespace purl_cpe
+
+/// Requirement policy for the `namespace` component of a PURL type.
+@derive(Copy, Eq, Show)
+pub enum NamespaceRule {
+    /// Namespace may be omitted or present.
+    Optional,
+    /// Namespace is mandatory for this PURL type.
+    Required,
+    /// Namespace is forbidden for this PURL type.
+    Prohibited,
+}
+
+/// Type-specific normalization or validation hook tag.
+@derive(Copy, Eq, Show)
+priv enum PurlSpecialKind {
+    None,
+    Pypi,
+    Pub,
+    Cpan,
+    ChromeExtension,
+    Git,
+    Mlflow,
+    Julia,
+    Swid,
+}
+
+/// Metadata describing an ECMA-427 registered (or unregistered custom) PURL type.
+@derive(Copy, Eq, Show)
+pub struct PurlTypeInfo {
+    /// True if the type appears in the official ECMA-427 `purl-types-index.json` registry (45 types).
+    pub is_registered: bool,
+    /// Namespace presence rule (`Optional`, `Required`, or `Prohibited`).
+    pub namespace_rule: NamespaceRule,
+    /// True if `namespace` is case-insensitive and normalized to lowercase.
+    pub namespace_case_insensitive: bool,
+    /// True if `name` is case-insensitive and normalized to lowercase.
+    pub name_case_insensitive: bool,
+    /// True if `version` is case-insensitive and normalized to lowercase.
+    pub version_case_insensitive: bool,
+    /// Internal special rule discriminator.
+    priv special: PurlSpecialKind,
+}
+
+/// Default metadata for unregistered custom PURL types (ECMA-427 Clause 5.7).
+priv fn unregistered_type_info() -> PurlTypeInfo {
+    PurlTypeInfo {
+        is_registered: false,
+        namespace_rule: .Optional,
+        namespace_case_insensitive: false,
+        name_case_insensitive: false,
+        version_case_insensitive: false,
+        special: .None,
+    }
+}
+
+priv fn make_type_info(
+    ns_rule: NamespaceRule,
+    ns_ci: bool,
+    nm_ci: bool,
+    ver_ci: bool,
+    special: PurlSpecialKind,
+) -> PurlTypeInfo {
+    PurlTypeInfo {
+        is_registered: true,
+        namespace_rule: ns_rule,
+        namespace_case_insensitive: ns_ci,
+        name_case_insensitive: nm_ci,
+        version_case_insensitive: ver_ci,
+        special,
+    }
+}
+
+/// Zero-allocation lookup of PURL type metadata over raw ASCII slice `bytes[lo..hi]` (case-insensitive).
+/// Covers all 45 registered types from `package-url/purl-spec` (`purl-types-index.json`).
+priv fn lookup_purl_type_range(bytes: [u8], lo: u64, hi: u64) -> PurlTypeInfo {
+    let n: u64 = hi - lo
+    if n == 0u64 { return unregistered_type_info() }
+    let c0: u8 = ascii_lower_byte(bytes[lo])
+    if c0 == 97u8 {
+        // alpm, apk
+        if n == 4u64 && slice_range_eq_lower(bytes, lo, hi, "alpm") {
+            return make_type_info(.Required, true, true, false, .None)
+        }
+        if n == 3u64 && slice_range_eq_lower(bytes, lo, hi, "apk") {
+            return make_type_info(.Required, true, true, false, .None)
+        }
+    } else if c0 == 98u8 {
+        // bazel, bitbucket, bitnami, brew
+        if n == 5u64 && slice_range_eq_lower(bytes, lo, hi, "bazel") {
+            return make_type_info(.Prohibited, false, false, false, .None)
+        }
+        if n == 9u64 && slice_range_eq_lower(bytes, lo, hi, "bitbucket") {
+            return make_type_info(.Required, true, true, false, .None)
+        }
+        if n == 7u64 && slice_range_eq_lower(bytes, lo, hi, "bitnami") {
+            return make_type_info(.Prohibited, false, true, false, .None)
+        }
+        if n == 4u64 && slice_range_eq_lower(bytes, lo, hi, "brew") {
+            return make_type_info(.Optional, true, true, false, .None)
+        }
+    } else if c0 == 99u8 {
+        // cargo, chrome-extension, cocoapods, composer, conan, conda, cpan, cran
+        if n == 5u64 && slice_range_eq_lower(bytes, lo, hi, "cargo") {
+            return make_type_info(.Prohibited, false, false, false, .None)
+        }
+        if n == 16u64 && slice_range_eq_lower(bytes, lo, hi, "chrome-extension") {
+            return make_type_info(.Prohibited, false, true, false, .ChromeExtension)
+        }
+        if n == 9u64 && slice_range_eq_lower(bytes, lo, hi, "cocoapods") {
+            return make_type_info(.Prohibited, false, false, false, .None)
+        }
+        if n == 8u64 && slice_range_eq_lower(bytes, lo, hi, "composer") {
+            return make_type_info(.Required, true, true, false, .None)
+        }
+        if n == 5u64 && slice_range_eq_lower(bytes, lo, hi, "conan") {
+            return make_type_info(.Optional, false, false, false, .None)
+        }
+        if n == 5u64 && slice_range_eq_lower(bytes, lo, hi, "conda") {
+            return make_type_info(.Prohibited, false, false, false, .None)
+        }
+        if n == 4u64 && slice_range_eq_lower(bytes, lo, hi, "cpan") {
+            return make_type_info(.Optional, false, false, false, .Cpan)
+        }
+        if n == 4u64 && slice_range_eq_lower(bytes, lo, hi, "cran") {
+            return make_type_info(.Prohibited, false, false, false, .None)
+        }
+    } else if c0 == 100u8 {
+        // deb, docker
+        if n == 3u64 && slice_range_eq_lower(bytes, lo, hi, "deb") {
+            return make_type_info(.Required, true, true, false, .None)
+        }
+        if n == 6u64 && slice_range_eq_lower(bytes, lo, hi, "docker") {
+            return make_type_info(.Optional, false, false, false, .None)
+        }
+    } else if c0 == 103u8 {
+        // gem, generic, git, github, golang
+        if n == 3u64 && slice_range_eq_lower(bytes, lo, hi, "gem") {
+            return make_type_info(.Prohibited, false, false, false, .None)
+        }
+        if n == 7u64 && slice_range_eq_lower(bytes, lo, hi, "generic") {
+            return make_type_info(.Optional, false, false, false, .None)
+        }
+        if n == 3u64 && slice_range_eq_lower(bytes, lo, hi, "git") {
+            return make_type_info(.Required, false, false, false, .Git)
+        }
+        if n == 6u64 && slice_range_eq_lower(bytes, lo, hi, "github") {
+            return make_type_info(.Required, true, true, false, .None)
+        }
+        if n == 6u64 && slice_range_eq_lower(bytes, lo, hi, "golang") {
+            return make_type_info(.Required, true, true, false, .None)
+        }
+    } else if c0 == 104u8 {
+        // hackage, hex, huggingface
+        if n == 7u64 && slice_range_eq_lower(bytes, lo, hi, "hackage") {
+            return make_type_info(.Prohibited, false, false, false, .None)
+        }
+        if n == 3u64 && slice_range_eq_lower(bytes, lo, hi, "hex") {
+            return make_type_info(.Optional, true, true, false, .None)
+        }
+        if n == 11u64 && slice_range_eq_lower(bytes, lo, hi, "huggingface") {
+            return make_type_info(.Required, false, false, true, .None)
+        }
+    } else if c0 == 106u8 {
+        // julia
+        if n == 5u64 && slice_range_eq_lower(bytes, lo, hi, "julia") {
+            return make_type_info(.Prohibited, false, false, false, .Julia)
+        }
+    } else if c0 == 108u8 {
+        // luarocks
+        if n == 8u64 && slice_range_eq_lower(bytes, lo, hi, "luarocks") {
+            return make_type_info(.Optional, true, true, false, .None)
+        }
+    } else if c0 == 109u8 {
+        // maven, mlflow
+        if n == 5u64 && slice_range_eq_lower(bytes, lo, hi, "maven") {
+            return make_type_info(.Required, false, false, false, .None)
+        }
+        if n == 6u64 && slice_range_eq_lower(bytes, lo, hi, "mlflow") {
+            return make_type_info(.Prohibited, false, false, false, .Mlflow)
+        }
+    } else if c0 == 110u8 {
+        // nix, npm, nuget
+        if n == 3u64 && slice_range_eq_lower(bytes, lo, hi, "nix") {
+            return make_type_info(.Required, true, false, false, .None)
+        }
+        if n == 3u64 && slice_range_eq_lower(bytes, lo, hi, "npm") {
+            return make_type_info(.Optional, false, false, false, .None)
+        }
+        if n == 5u64 && slice_range_eq_lower(bytes, lo, hi, "nuget") {
+            return make_type_info(.Prohibited, false, false, false, .None)
+        }
+    } else if c0 == 111u8 {
+        // oci, opam, otp
+        if n == 3u64 && slice_range_eq_lower(bytes, lo, hi, "oci") {
+            return make_type_info(.Prohibited, false, true, true, .None)
+        }
+        if n == 4u64 && slice_range_eq_lower(bytes, lo, hi, "opam") {
+            return make_type_info(.Prohibited, false, false, false, .None)
+        }
+        if n == 3u64 && slice_range_eq_lower(bytes, lo, hi, "otp") {
+            return make_type_info(.Prohibited, false, true, false, .None)
+        }
+    } else if c0 == 112u8 {
+        // pub, pypi
+        if n == 3u64 && slice_range_eq_lower(bytes, lo, hi, "pub") {
+            return make_type_info(.Prohibited, false, true, false, .Pub)
+        }
+        if n == 4u64 && slice_range_eq_lower(bytes, lo, hi, "pypi") {
+            return make_type_info(.Prohibited, false, true, true, .Pypi)
+        }
+    } else if c0 == 113u8 {
+        // qpkg
+        if n == 4u64 && slice_range_eq_lower(bytes, lo, hi, "qpkg") {
+            return make_type_info(.Required, true, false, false, .None)
+        }
+    } else if c0 == 114u8 {
+        // rpm
+        if n == 3u64 && slice_range_eq_lower(bytes, lo, hi, "rpm") {
+            return make_type_info(.Required, true, false, false, .None)
+        }
+    } else if c0 == 115u8 {
+        // spack, swid, swift
+        if n == 5u64 && slice_range_eq_lower(bytes, lo, hi, "spack") {
+            return make_type_info(.Required, false, false, false, .None)
+        }
+        if n == 4u64 && slice_range_eq_lower(bytes, lo, hi, "swid") {
+            return make_type_info(.Optional, false, false, false, .Swid)
+        }
+        if n == 5u64 && slice_range_eq_lower(bytes, lo, hi, "swift") {
+            return make_type_info(.Required, false, false, false, .None)
+        }
+    } else if c0 == 118u8 {
+        // vcpkg, virtual, vscode-extension
+        if n == 5u64 && slice_range_eq_lower(bytes, lo, hi, "vcpkg") {
+            return make_type_info(.Prohibited, false, false, false, .None)
+        }
+        if n == 7u64 && slice_range_eq_lower(bytes, lo, hi, "virtual") {
+            return make_type_info(.Required, false, true, true, .None)
+        }
+        if n == 16u64 && slice_range_eq_lower(bytes, lo, hi, "vscode-extension") {
+            return make_type_info(.Required, true, true, true, .None)
+        }
+    } else if c0 == 121u8 {
+        // yocto
+        if n == 5u64 && slice_range_eq_lower(bytes, lo, hi, "yocto") {
+            return make_type_info(.Optional, true, false, false, .None)
+        }
+    }
+    unregistered_type_info()
+}
+
+/// Look up ECMA-427 metadata for a PURL type name (case-insensitive, zero heap allocations).
+pub fn purl_type_info(pkg_type: str) -> PurlTypeInfo {
+    let bytes: [u8] = pkg_type
+    lookup_purl_type_range(bytes, 0u64, bytes.len)
+}
+
+/// True iff `pkg_type` is one of the 45 official registered ECMA-427 PURL types (case-insensitive, zero allocs).
+pub fn is_registered_purl_type(pkg_type: str) -> bool {
+    purl_type_info(pkg_type).is_registered
+}
+
+/// Normalize a PyPI package name per PEP 503 and `pypi-definition.json`:
+/// lowercase ASCII and replace any run of consecutive `-`, `_`, or `.` with a single `-`.
+priv fn normalize_pypi_name(name: str) -> str {
+    let bytes: [u8] = name
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(bytes.len)
+    let in_sep: bool = false
+    for i in 0u64..bytes.len {
+        let b: u8 = bytes[i]
+        if b == 45u8 || b == 95u8 || b == 46u8 {
+            if !in_sep {
+                out.push_byte(45u8)
+                in_sep = true
+            }
+        } else {
+            out.push_byte(ascii_lower_byte(b))
+            in_sep = false
+        }
+    }
+    out.to_str() ?? ""
+}
+
+/// Normalize a Dart Pub package name per `pub-definition.json`:
+/// lowercase ASCII and replace characters outside `[a-z0-9]` with `_`.
+priv fn normalize_pub_name(name: str) -> str {
+    let bytes: [u8] = name
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(bytes.len)
+    for i in 0u64..bytes.len {
+        let b: u8 = ascii_lower_byte(bytes[i])
+        if (b >= 97u8 && b <= 122u8) || (b >= 48u8 && b <= 57u8) || b == 95u8 {
+            out.push_byte(b)
+        } else {
+            out.push_byte(95u8)
+        }
+    }
+    out.to_str() ?? ""
+}
+
+/// Validate a decoded `chrome-extension` name (`^[a-p]{32}$`, case-insensitive). Zero heap allocations.
+priv fn is_valid_chrome_ext_name_decoded(bytes: [u8]) -> bool {
+    if bytes.len != 32u64 { return false }
+    for i in 0u64..32u64 {
+        let c: u8 = ascii_lower_byte(bytes[i])
+        if c < 97u8 || c > 112u8 { return false }
+    }
+    true
+}
+
+/// Validate a percent-encoded `chrome-extension` name without allocating (`^[a-p]{32}$` after decoding).
+priv fn is_valid_chrome_ext_name_pct(bytes: [u8], lo: u64, hi: u64) -> bool {
+    let count: u64 = 0u64
+    let i: u64 = lo
+    while i < hi {
+        let b: u8 = bytes[i]
+        let dec: u8 = b
+        if b == 37u8 {
+            if i + 2u64 >= hi { return false }
+            let h1: u8 = HEX_DECODE[bytes[i + 1u64].to_u64()]
+            let h2: u8 = HEX_DECODE[bytes[i + 2u64].to_u64()]
+            if h1 == LUT_INVALID || h2 == LUT_INVALID { return false }
+            dec = (h1 << 4u8) | h2
+            i += 3u64
+        } else {
+            i += 1u64
+        }
+        let c: u8 = ascii_lower_byte(dec)
+        if c < 97u8 || c > 112u8 { return false }
+        count += 1u64
+        if count > 32u64 { return false }
+    }
+    count == 32u64
+}
+
+/// Validate a decoded `chrome-extension` version (`^\d+(\.\d+){0,3}$`). Zero heap allocations.
+priv fn is_valid_chrome_ext_version_decoded(bytes: [u8]) -> bool {
+    if bytes.len == 0u64 { return false }
+    let segments: u64 = 1u64
+    let seg_digits: u64 = 0u64
+    for i in 0u64..bytes.len {
+        let b: u8 = bytes[i]
+        if b == 46u8 {
+            if seg_digits == 0u64 { return false }
+            segments += 1u64
+            if segments > 4u64 { return false }
+            seg_digits = 0u64
+        } else if is_ascii_digit(b) {
+            seg_digits += 1u64
+        } else {
+            return false
+        }
+    }
+    seg_digits > 0u64
+}
+
+/// Validate a percent-encoded `chrome-extension` version without allocating (`^\d+(\.\d+){0,3}$` after decoding).
+priv fn is_valid_chrome_ext_version_pct(bytes: [u8], lo: u64, hi: u64) -> bool {
+    if lo >= hi { return false }
+    let segments: u64 = 1u64
+    let seg_digits: u64 = 0u64
+    let i: u64 = lo
+    while i < hi {
+        let b: u8 = bytes[i]
+        let dec: u8 = b
+        if b == 37u8 {
+            if i + 2u64 >= hi { return false }
+            let h1: u8 = HEX_DECODE[bytes[i + 1u64].to_u64()]
+            let h2: u8 = HEX_DECODE[bytes[i + 2u64].to_u64()]
+            if h1 == LUT_INVALID || h2 == LUT_INVALID { return false }
+            dec = (h1 << 4u8) | h2
+            i += 3u64
+        } else {
+            i += 1u64
+        }
+        if dec == 46u8 {
+            if seg_digits == 0u64 { return false }
+            segments += 1u64
+            if segments > 4u64 { return false }
+            seg_digits = 0u64
+        } else if is_ascii_digit(dec) {
+            seg_digits += 1u64
+        } else {
+            return false
+        }
+    }
+    seg_digits > 0u64
+}
+
+/// Check if a percent-encoded slice contains `::` after percent-decoding (zero heap allocations).
+priv fn pct_decoded_contains_double_colon(bytes: [u8], lo: u64, hi: u64) -> bool {
+    let prev_colon: bool = false
+    let i: u64 = lo
+    while i < hi {
+        let b: u8 = bytes[i]
+        let dec: u8 = b
+        if b == 37u8 {
+            if i + 2u64 >= hi { return false }
+            let h1: u8 = HEX_DECODE[bytes[i + 1u64].to_u64()]
+            let h2: u8 = HEX_DECODE[bytes[i + 2u64].to_u64()]
+            if h1 == LUT_INVALID || h2 == LUT_INVALID { return false }
+            dec = (h1 << 4u8) | h2
+            i += 3u64
+        } else {
+            i += 1u64
+        }
+        if dec == 58u8 {
+            if prev_colon { return true }
+            prev_colon = true
+        } else {
+            prev_colon = false
+        }
+    }
+    false
+}

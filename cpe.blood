@@ -1,0 +1,1336 @@
+/// NIST IR 7695 (CPE 2.3 Naming Specification): Well-Formed Name (WFN) 11-attribute model,
+/// bidirectional parsers and formatters for all three official bindings (Formatted String `cpe:2.3:`,
+/// CPE 2.2 URI `cpe:/`, and WFN `wfn:[...]`), fluent `CpeBuilder`, and zero-allocation validators.
+namespace purl_cpe
+
+/// CPE 2.3 `part` attribute value (NIST IR 7695 Section 5.3.3.1).
+@derive(Copy, Eq, Show)
+pub enum CpePart {
+    /// Logical `ANY` (`*` in FS, empty in URI).
+    Any,
+    /// Logical `NA` (`-` in FS and URI).
+    Na,
+    /// Application (`"a"`).
+    Application,
+    /// Operating system (`"o"`).
+    OperatingSystem,
+    /// Hardware (`"h"`).
+    Hardware,
+}
+
+/// Format `CpePart` for the CPE 2.3 Formatted String binding (`*`, `-`, `a`, `o`, `h`).
+pub fn CpePart.to_fs(p: CpePart) -> str {
+    match p {
+        .Any => "*",
+        .Na => "-",
+        .Application => "a",
+        .OperatingSystem => "o",
+        .Hardware => "h",
+    }
+}
+
+/// Format `CpePart` for the CPE 2.2 URI binding (`""`, `-`, `a`, `o`, `h`).
+pub fn CpePart.to_uri(p: CpePart) -> str {
+    match p {
+        .Any => "",
+        .Na => "-",
+        .Application => "a",
+        .OperatingSystem => "o",
+        .Hardware => "h",
+    }
+}
+
+/// Format `CpePart` for the WFN binding (`ANY`, `NA`, `"a"`, `"o"`, `"h"`).
+pub fn CpePart.to_wfn(p: CpePart) -> str {
+    match p {
+        .Any => "ANY",
+        .Na => "NA",
+        .Application => "\"a\"",
+        .OperatingSystem => "\"o\"",
+        .Hardware => "\"h\"",
+    }
+}
+
+/// Parse a `CpePart` from a single-character code (`a`, `o`, `h`, `*`, `-`, case-insensitive).
+pub fn CpePart.from_code(s: str) -> CpePart fails { CpeError } {
+    let b: [u8] = s
+    if b.len != 1u64 { fail .InvalidPart }
+    let c: u8 = ascii_lower_byte(b[0u64])
+    if c == 42u8 { return .Any }
+    if c == 45u8 { return .Na }
+    if c == 97u8 { return .Application }
+    if c == 111u8 { return .OperatingSystem }
+    if c == 104u8 { return .Hardware }
+    fail .InvalidPart
+}
+
+/// CPE 2.3 attribute value (NIST IR 7695 Section 5.3.2).
+///
+/// `Value(s)` stores the canonical WFN attribute-value string (alphanumerics, `_`, unquoted leading/trailing
+/// wildcards `*`/`?`, and backslash-quoted printable punctuation such as `\.`, `\-`, `\\`, `\:`, `\*`, `\?`).
+@derive(Eq, Show)
+pub enum CpeValue {
+    /// Logical value `ANY` (matches any value).
+    Any,
+    /// Logical value `NA` (not applicable / not used).
+    Na,
+    /// WFN attribute-value string (non-empty, validated per NIST IR 7695 Section 5.3.2).
+    Value(str),
+}
+
+/// True iff `v` is `CpeValue.Any`.
+pub fn CpeValue.is_any(v: CpeValue) -> bool {
+    v is .Any
+}
+
+/// True iff `v` is `CpeValue.Na`.
+pub fn CpeValue.is_na(v: CpeValue) -> bool {
+    v is .Na
+}
+
+/// True iff `v` is `CpeValue.Value(_)`.
+pub fn CpeValue.is_value(v: CpeValue) -> bool {
+    v is .Value(_)
+}
+
+/// True iff `v` is a `Value` containing at least one unquoted `*` or `?` wildcard (zero heap allocations).
+pub fn CpeValue.has_wildcards(v: CpeValue) -> bool {
+    match v {
+        .Value(s) => avstring_has_wildcards(s),
+        _ => false,
+    }
+}
+
+/// Zero-allocation check whether a WFN AVSTRING byte slice contains any unquoted `*` or `?`.
+priv fn avstring_has_wildcards(bytes: [u8]) -> bool {
+    let i: u64 = 0u64
+    while i < bytes.len {
+        let b: u8 = bytes[i]
+        if b == 92u8 {
+            i += 2u64
+        } else if b == 42u8 || b == 63u8 {
+            return true
+        } else {
+            i += 1u64
+        }
+    }
+    false
+}
+
+/// Construct a `CpeValue` from a WFN AVSTRING (`"*"` -> `Any`, `""` -> error, validated per NIST IR 7695 §5.3.2).
+pub fn CpeValue.from_wfn(s: str) -> CpeValue fails { CpeError } {
+    let bytes: [u8] = s
+    if bytes.len == 0u64 { fail .InvalidWfnSyntax { at: 0u64 } }
+    if bytes.len == 1u64 && bytes[0u64] == 42u8 { return .Any }
+    validate_wfn_avstring_range(bytes, 0u64, bytes.len)?
+    .Value(s.clone())
+}
+
+/// Construct a `CpeValue` from a raw human-readable literal string:
+/// replaces spaces with `_` and backslash-quotes all printable punctuation (no wildcards emitted).
+/// An empty input maps to `CpeValue.Any`.
+pub fn CpeValue.from_raw(raw: str) -> CpeValue {
+    let bytes: [u8] = raw
+    if bytes.len == 0u64 { return .Any }
+    let out: std.text.Builder = std.text.Builder.with_capacity(bytes.len + 4u64)
+    for i in 0u64..bytes.len {
+        let b: u8 = bytes[i]
+        if b == 32u8 {
+            out.push_byte(95u8)
+        } else if is_ascii_alnum(b) || b == 95u8 {
+            out.push_byte(b & 127u8)
+        } else if is_cpe_quotable_punct(b) {
+            out.push_byte(92u8)
+            out.push_byte(b & 127u8)
+        }
+    }
+    if out.is_empty() { .Any } else { .Value(out.finish()) }
+}
+
+/// Decode a `CpeValue` into a human-readable unescaped string (`Any` -> `"*"`, `Na` -> `"-"`,
+/// `Value` -> backslash escapes stripped).
+pub fn CpeValue.to_raw(v: CpeValue) -> str {
+    match v {
+        .Any => "*",
+        .Na => "-",
+        .Value(s) => {
+            let bytes: [u8] = s
+            let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(bytes.len)
+            let i: u64 = 0u64
+            while i < bytes.len {
+                if bytes[i] == 92u8 && i + 1u64 < bytes.len {
+                    out.push_byte(bytes[i + 1u64])
+                    i += 2u64
+                } else {
+                    out.push_byte(bytes[i])
+                    i += 1u64
+                }
+            }
+            out.to_str() ?? ""
+        },
+    }
+}
+
+/// Complete 11-attribute NIST CPE 2.3 Well-Formed Name (WFN).
+@derive(Eq, Show)
+pub struct Cpe {
+    /// Part: application (`a`), operating system (`o`), hardware (`h`), `ANY`, or `NA`.
+    pub part: CpePart,
+    /// Vendor / organization name.
+    pub vendor: CpeValue,
+    /// Product title / identifier.
+    pub product: CpeValue,
+    /// Version identifier.
+    pub version: CpeValue,
+    /// Update / service pack / release identifier.
+    pub update: CpeValue,
+    /// Legacy edition identifier.
+    pub edition: CpeValue,
+    /// RFC 5646 language tag.
+    pub language: CpeValue,
+    /// Software edition (extended CPE 2.3 attribute).
+    pub sw_edition: CpeValue,
+    /// Target software environment (extended CPE 2.3 attribute).
+    pub target_sw: CpeValue,
+    /// Target hardware architecture (extended CPE 2.3 attribute).
+    pub target_hw: CpeValue,
+    /// Miscellaneous catch-all attribute (extended CPE 2.3 attribute).
+    pub other: CpeValue,
+}
+
+/// Construct an all-`ANY` wildcard `Cpe` (`cpe:2.3:*:*:*:*:*:*:*:*:*:*:*`).
+pub fn Cpe.any() -> Cpe {
+    Cpe {
+        part: .Any,
+        vendor: .Any,
+        product: .Any,
+        version: .Any,
+        update: .Any,
+        edition: .Any,
+        language: .Any,
+        sw_edition: .Any,
+        target_sw: .Any,
+        target_hw: .Any,
+        other: .Any,
+    }
+}
+
+/// Fluent builder for constructing validated CPE 2.3 names.
+pub struct CpeBuilder {
+    priv cpe: Cpe,
+}
+
+/// Start a new `CpeBuilder` with all 11 attributes initialized to `ANY`.
+pub fn CpeBuilder.new() -> CpeBuilder {
+    CpeBuilder { cpe: Cpe.any() }
+}
+
+/// Set the `part` attribute.
+pub fn CpeBuilder.part(move b: CpeBuilder, p: CpePart) -> CpeBuilder {
+    b.cpe.part = p
+    b
+}
+
+/// Set `vendor` from a raw literal string (auto-quoted into WFN form).
+pub fn CpeBuilder.vendor(move b: CpeBuilder, s: str) -> CpeBuilder {
+    b.cpe.vendor = CpeValue.from_raw(s)
+    b
+}
+
+/// Set `vendor` to an explicit `CpeValue` (`Any`, `Na`, or wildcard `Value`).
+pub fn CpeBuilder.vendor_val(move b: CpeBuilder, move v: CpeValue) -> CpeBuilder {
+    b.cpe.vendor = v
+    b
+}
+
+/// Set `product` from a raw literal string (auto-quoted into WFN form).
+pub fn CpeBuilder.product(move b: CpeBuilder, s: str) -> CpeBuilder {
+    b.cpe.product = CpeValue.from_raw(s)
+    b
+}
+
+/// Set `product` to an explicit `CpeValue`.
+pub fn CpeBuilder.product_val(move b: CpeBuilder, move v: CpeValue) -> CpeBuilder {
+    b.cpe.product = v
+    b
+}
+
+/// Set `version` from a raw literal string (auto-quoted into WFN form).
+pub fn CpeBuilder.version(move b: CpeBuilder, s: str) -> CpeBuilder {
+    b.cpe.version = CpeValue.from_raw(s)
+    b
+}
+
+/// Set `version` to an explicit `CpeValue`.
+pub fn CpeBuilder.version_val(move b: CpeBuilder, move v: CpeValue) -> CpeBuilder {
+    b.cpe.version = v
+    b
+}
+
+/// Set `update` from a raw literal string.
+pub fn CpeBuilder.update(move b: CpeBuilder, s: str) -> CpeBuilder {
+    b.cpe.update = CpeValue.from_raw(s)
+    b
+}
+
+/// Set `update` to an explicit `CpeValue`.
+pub fn CpeBuilder.update_val(move b: CpeBuilder, move v: CpeValue) -> CpeBuilder {
+    b.cpe.update = v
+    b
+}
+
+/// Set `edition` from a raw literal string.
+pub fn CpeBuilder.edition(move b: CpeBuilder, s: str) -> CpeBuilder {
+    b.cpe.edition = CpeValue.from_raw(s)
+    b
+}
+
+/// Set `edition` to an explicit `CpeValue`.
+pub fn CpeBuilder.edition_val(move b: CpeBuilder, move v: CpeValue) -> CpeBuilder {
+    b.cpe.edition = v
+    b
+}
+
+/// Set `language` from a raw literal string.
+pub fn CpeBuilder.language(move b: CpeBuilder, s: str) -> CpeBuilder {
+    b.cpe.language = CpeValue.from_raw(s)
+    b
+}
+
+/// Set `language` to an explicit `CpeValue`.
+pub fn CpeBuilder.language_val(move b: CpeBuilder, move v: CpeValue) -> CpeBuilder {
+    b.cpe.language = v
+    b
+}
+
+/// Set `sw_edition` from a raw literal string.
+pub fn CpeBuilder.sw_edition(move b: CpeBuilder, s: str) -> CpeBuilder {
+    b.cpe.sw_edition = CpeValue.from_raw(s)
+    b
+}
+
+/// Set `sw_edition` to an explicit `CpeValue`.
+pub fn CpeBuilder.sw_edition_val(move b: CpeBuilder, move v: CpeValue) -> CpeBuilder {
+    b.cpe.sw_edition = v
+    b
+}
+
+/// Set `target_sw` from a raw literal string.
+pub fn CpeBuilder.target_sw(move b: CpeBuilder, s: str) -> CpeBuilder {
+    b.cpe.target_sw = CpeValue.from_raw(s)
+    b
+}
+
+/// Set `target_sw` to an explicit `CpeValue`.
+pub fn CpeBuilder.target_sw_val(move b: CpeBuilder, move v: CpeValue) -> CpeBuilder {
+    b.cpe.target_sw = v
+    b
+}
+
+/// Set `target_hw` from a raw literal string.
+pub fn CpeBuilder.target_hw(move b: CpeBuilder, s: str) -> CpeBuilder {
+    b.cpe.target_hw = CpeValue.from_raw(s)
+    b
+}
+
+/// Set `target_hw` to an explicit `CpeValue`.
+pub fn CpeBuilder.target_hw_val(move b: CpeBuilder, move v: CpeValue) -> CpeBuilder {
+    b.cpe.target_hw = v
+    b
+}
+
+/// Set `other` from a raw literal string.
+pub fn CpeBuilder.other(move b: CpeBuilder, s: str) -> CpeBuilder {
+    b.cpe.other = CpeValue.from_raw(s)
+    b
+}
+
+/// Set `other` to an explicit `CpeValue`.
+pub fn CpeBuilder.other_val(move b: CpeBuilder, move v: CpeValue) -> CpeBuilder {
+    b.cpe.other = v
+    b
+}
+
+/// Finish building the `Cpe`.
+pub fn CpeBuilder.build(move b: CpeBuilder) -> Cpe {
+    b.cpe
+}
+
+/// Advance the 6-state NIST IR 7695 §5.3.2 wildcard-position DFA by one logical token:
+/// `tok == 0` (core literal char), `tok == 1` (unquoted `*`), `tok == 2` (unquoted `?`).
+/// Returns the next state (`0..=5`) or `255u8` on wildcard-placement violation.
+@inline
+priv fn wfn_dfa_step(phase: u8, tok: u8) -> u8 {
+    if phase == 0u8 {
+        if tok == 1u8 { return 2u8 }
+        if tok == 2u8 { return 1u8 }
+        return 3u8
+    }
+    if phase == 1u8 {
+        // Leading ?+
+        if tok == 2u8 { return 1u8 }
+        if tok == 0u8 { return 3u8 }
+        return 255u8
+    }
+    if phase == 2u8 {
+        // After leading *
+        if tok == 0u8 { return 3u8 }
+        return 255u8
+    }
+    if phase == 3u8 {
+        // Inside core
+        if tok == 0u8 { return 3u8 }
+        if tok == 1u8 { return 4u8 }
+        return 5u8
+    }
+    if phase == 4u8 {
+        // After trailing * — nothing else may follow
+        return 255u8
+    }
+    // phase == 5: trailing ?+
+    if tok == 2u8 { return 5u8 }
+    255u8
+}
+
+/// Zero-allocation validator for a WFN AVSTRING slice `bytes[lo..hi]` (NIST IR 7695 §5.3.2).
+priv fn validate_wfn_avstring_range(bytes: [u8], lo: u64, hi: u64) -> () fails { CpeError } {
+    if lo >= hi { fail .InvalidWfnSyntax { at: lo } }
+    // Standalone "*" is canonicalized as Any by callers, not an AVSTRING
+    if hi - lo == 1u64 && bytes[lo] == 42u8 { return () }
+    let phase: u8 = 0u8
+    let i: u64 = lo
+    while i < hi {
+        let b: u8 = bytes[i]
+        if b == 92u8 {
+            if i + 1u64 >= hi { fail .InvalidEscape { at: i } }
+            let next: u8 = bytes[i + 1u64]
+            if !is_cpe_quotable_punct(next) { fail .InvalidEscape { at: i } }
+            phase = wfn_dfa_step(phase, 0u8)
+            if phase == 255u8 { fail .InvalidWildcard { at: i } }
+            i += 2u64
+        } else if b == 42u8 {
+            phase = wfn_dfa_step(phase, 1u8)
+            if phase == 255u8 { fail .InvalidWildcard { at: i } }
+            i += 1u64
+        } else if b == 63u8 {
+            phase = wfn_dfa_step(phase, 2u8)
+            if phase == 255u8 { fail .InvalidWildcard { at: i } }
+            i += 1u64
+        } else if is_ascii_alnum(b) || b == 95u8 {
+            phase = wfn_dfa_step(phase, 0u8)
+            if phase == 255u8 { fail .InvalidWildcard { at: i } }
+            i += 1u64
+        } else {
+            fail .InvalidUnquotedChar { byte: b, at: i }
+        }
+    }
+    if phase == 2u8 {
+        // Lone "*" already handled above; reaching end in phase 2 shouldn't happen
+        fail .InvalidWildcard { at: lo }
+    }
+    ()
+}
+
+/// Zero-allocation validator for one CPE 2.3 Formatted String attribute slice `bytes[lo..hi]`.
+priv fn validate_fs_field_range(bytes: [u8], lo: u64, hi: u64, is_part: bool) -> bool {
+    if lo >= hi { return false }
+    if is_part {
+        if hi - lo != 1u64 { return false }
+        let c: u8 = ascii_lower_byte(bytes[lo])
+        return c == 42u8 || c == 45u8 || c == 97u8 || c == 111u8 || c == 104u8
+    }
+    if hi - lo == 1u64 && (bytes[lo] == 42u8 || bytes[lo] == 45u8) {
+        return true
+    }
+    let phase: u8 = 0u8
+    let i: u64 = lo
+    while i < hi {
+        let b: u8 = bytes[i]
+        if b == 92u8 {
+            if i + 1u64 >= hi { return false }
+            let next: u8 = bytes[i + 1u64]
+            if !is_cpe_quotable_punct(next) { return false }
+            phase = wfn_dfa_step(phase, 0u8)
+            if phase == 255u8 { return false }
+            i += 2u64
+        } else if b == 42u8 {
+            phase = wfn_dfa_step(phase, 1u8)
+            if phase == 255u8 { return false }
+            i += 1u64
+        } else if b == 63u8 {
+            phase = wfn_dfa_step(phase, 2u8)
+            if phase == 255u8 { return false }
+            i += 1u64
+        } else if is_ascii_alnum(b) || b == 95u8 || b == 45u8 || b == 46u8 {
+            phase = wfn_dfa_step(phase, 0u8)
+            if phase == 255u8 { return false }
+            i += 1u64
+        } else {
+            return false
+        }
+    }
+    phase != 2u8
+}
+
+/// Unbind a single Formatted String attribute `bytes[lo..hi]` into a `CpeValue` (NIST IR 7695 §6.2.3).
+priv fn unbind_value_fs(bytes: [u8], lo: u64, hi: u64) -> CpeValue fails { CpeError } {
+    if lo >= hi { fail .InvalidUnquotedChar { byte: 0u8, at: lo } }
+    if hi - lo == 1u64 {
+        if bytes[lo] == 42u8 { return .Any }
+        if bytes[lo] == 45u8 { return .Na }
+    }
+    let out: std.text.Builder = std.text.Builder.with_capacity((hi - lo) + 4u64)
+    let phase: u8 = 0u8
+    let i: u64 = lo
+    while i < hi {
+        let b: u8 = bytes[i]
+        if b == 92u8 {
+            if i + 1u64 >= hi { fail .InvalidEscape { at: i } }
+            let next: u8 = bytes[i + 1u64]
+            if !is_cpe_quotable_punct(next) { fail .InvalidEscape { at: i } }
+            phase = wfn_dfa_step(phase, 0u8)
+            if phase == 255u8 { fail .InvalidWildcard { at: i } }
+            out.push_byte(92u8)
+            out.push_byte(next & 127u8)
+            i += 2u64
+        } else if b == 42u8 {
+            phase = wfn_dfa_step(phase, 1u8)
+            if phase == 255u8 { fail .InvalidWildcard { at: i } }
+            out.push_byte(42u8)
+            i += 1u64
+        } else if b == 63u8 {
+            phase = wfn_dfa_step(phase, 2u8)
+            if phase == 255u8 { fail .InvalidWildcard { at: i } }
+            out.push_byte(63u8)
+            i += 1u64
+        } else if b == 45u8 || b == 46u8 {
+            // Hyphen and period are unquoted in FS, but MUST be backslash-quoted in WFN
+            phase = wfn_dfa_step(phase, 0u8)
+            if phase == 255u8 { fail .InvalidWildcard { at: i } }
+            out.push_byte(92u8)
+            out.push_byte(b)
+            i += 1u64
+        } else if is_ascii_alnum(b) || b == 95u8 {
+            phase = wfn_dfa_step(phase, 0u8)
+            if phase == 255u8 { fail .InvalidWildcard { at: i } }
+            out.push_byte(b & 127u8)
+            i += 1u64
+        } else {
+            fail .InvalidUnquotedChar { byte: b, at: i }
+        }
+    }
+    if phase == 2u8 { fail .InvalidWildcard { at: lo } }
+    .Value(out.finish())
+}
+
+/// Bind one `CpeValue` into Formatted String syntax into `out` (NIST IR 7695 §6.2.2).
+priv fn bind_value_fs_into(v: CpeValue, mut out: std.text.Builder) {
+    match v {
+        .Any => out.push_byte(42u8),
+        .Na => out.push_byte(45u8),
+        .Value(s) => {
+            if s == "\\-" {
+                // Keep literal single hyphen quoted so it does not collide with NA "-"
+                out.push_str("\\-")
+                return
+            }
+            let bytes: [u8] = s
+            let i: u64 = 0u64
+            while i < bytes.len {
+                if bytes[i] == 92u8 && i + 1u64 < bytes.len {
+                    let next: u8 = bytes[i + 1u64]
+                    if next == 45u8 || next == 46u8 {
+                        out.push_byte(next)
+                    } else {
+                        out.push_byte(92u8)
+                        out.push_byte(next)
+                    }
+                    i += 2u64
+                } else {
+                    out.push_byte(bytes[i])
+                    i += 1u64
+                }
+            }
+        },
+    }
+}
+
+/// Parse a CPE 2.3 Formatted String (`cpe:2.3:part:vendor:product:version:update:edition:language:sw_edition:target_sw:target_hw:other`).
+pub fn Cpe.parse_fs(input: str) -> Cpe fails { CpeError } {
+    let bytes: [u8] = input
+    if bytes.len < 8u64 || !slice_range_eq(bytes, 0u64, 8u64, "cpe:2.3:") {
+        fail .InvalidPrefix
+    }
+    // Locate all 11 colon-delimited field boundaries (skipping backslash-escaped colons `\:`)
+    let starts: [u64; 11] = [0u64; 11]
+    let ends: [u64; 11] = [0u64; 11]
+    let field_idx: u64 = 0u64
+    let seg_start: u64 = 8u64
+    let escaped: bool = false
+    for i in 8u64..bytes.len {
+        let b: u8 = bytes[i]
+        if escaped {
+            escaped = false
+        } else if b == 92u8 {
+            escaped = true
+        } else if b == 58u8 {
+            if field_idx >= 10u64 {
+                fail .InvalidFieldCount { expected: 11u64, found: field_idx + 2u64 }
+            }
+            starts[field_idx] = seg_start
+            ends[field_idx] = i
+            field_idx += 1u64
+            seg_start = i + 1u64
+        }
+    }
+    if escaped { fail .InvalidEscape { at: bytes.len - 1u64 } }
+    if field_idx != 10u64 {
+        fail .InvalidFieldCount { expected: 11u64, found: field_idx + 1u64 }
+    }
+    starts[10u64] = seg_start
+    ends[10u64] = bytes.len
+
+    // Part field
+    let p_lo: u64 = starts[0u64]
+    let p_hi: u64 = ends[0u64]
+    if p_hi - p_lo != 1u64 { fail .InvalidPart }
+    let pc: u8 = ascii_lower_byte(bytes[p_lo])
+    let part: CpePart = if pc == 42u8 {
+        .Any
+    } else if pc == 45u8 {
+        .Na
+    } else if pc == 97u8 {
+        .Application
+    } else if pc == 111u8 {
+        .OperatingSystem
+    } else if pc == 104u8 {
+        .Hardware
+    } else {
+        fail .InvalidPart
+    }
+
+    Cpe {
+        part,
+        vendor: unbind_value_fs(bytes, starts[1u64], ends[1u64])?,
+        product: unbind_value_fs(bytes, starts[2u64], ends[2u64])?,
+        version: unbind_value_fs(bytes, starts[3u64], ends[3u64])?,
+        update: unbind_value_fs(bytes, starts[4u64], ends[4u64])?,
+        edition: unbind_value_fs(bytes, starts[5u64], ends[5u64])?,
+        language: unbind_value_fs(bytes, starts[6u64], ends[6u64])?,
+        sw_edition: unbind_value_fs(bytes, starts[7u64], ends[7u64])?,
+        target_sw: unbind_value_fs(bytes, starts[8u64], ends[8u64])?,
+        target_hw: unbind_value_fs(bytes, starts[9u64], ends[9u64])?,
+        other: unbind_value_fs(bytes, starts[10u64], ends[10u64])?,
+    }
+}
+
+/// Format `c` as a canonical NIST IR 7695 Formatted String (`cpe:2.3:...`).
+pub fn Cpe.to_fs(c: Cpe) -> str {
+    let out: std.text.Builder = std.text.Builder.with_capacity(64u64)
+    out.push_str("cpe:2.3:")
+    out.push_str(c.part.to_fs())
+    out.push_byte(58u8)
+    bind_value_fs_into(c.vendor, mut out)
+    out.push_byte(58u8)
+    bind_value_fs_into(c.product, mut out)
+    out.push_byte(58u8)
+    bind_value_fs_into(c.version, mut out)
+    out.push_byte(58u8)
+    bind_value_fs_into(c.update, mut out)
+    out.push_byte(58u8)
+    bind_value_fs_into(c.edition, mut out)
+    out.push_byte(58u8)
+    bind_value_fs_into(c.language, mut out)
+    out.push_byte(58u8)
+    bind_value_fs_into(c.sw_edition, mut out)
+    out.push_byte(58u8)
+    bind_value_fs_into(c.target_sw, mut out)
+    out.push_byte(58u8)
+    bind_value_fs_into(c.target_hw, mut out)
+    out.push_byte(58u8)
+    bind_value_fs_into(c.other, mut out)
+    out.finish()
+}
+
+/// Zero-allocation validator for one CPE 2.2 URI attribute slice `bytes[lo..hi]`.
+priv fn validate_uri_field_range(bytes: [u8], lo: u64, hi: u64) -> bool {
+    if lo >= hi { return true }
+    if hi - lo == 1u64 && bytes[lo] == 45u8 { return true }
+    if hi - lo == 3u64 && bytes[lo] == 37u8 && bytes[lo + 1u64] == 48u8 && bytes[lo + 2u64] == 50u8 {
+        return true
+    }
+    let phase: u8 = 0u8
+    let i: u64 = lo
+    while i < hi {
+        let b: u8 = bytes[i]
+        if b == 37u8 {
+            if i + 2u64 >= hi { return false }
+            let h1: u8 = HEX_DECODE[bytes[i + 1u64].to_u64()]
+            let h2: u8 = HEX_DECODE[bytes[i + 2u64].to_u64()]
+            if h1 == LUT_INVALID || h2 == LUT_INVALID { return false }
+            let dec: u8 = (h1 << 4u8) | h2
+            if dec == 0x01u8 {
+                phase = wfn_dfa_step(phase, 2u8)
+            } else if dec == 0x02u8 {
+                phase = wfn_dfa_step(phase, 1u8)
+            } else if is_cpe_quotable_punct(dec) {
+                phase = wfn_dfa_step(phase, 0u8)
+            } else {
+                return false
+            }
+            if phase == 255u8 { return false }
+            i += 3u64
+        } else if is_ascii_alnum(b) || b == 95u8 || b == 45u8 || b == 46u8 {
+            phase = wfn_dfa_step(phase, 0u8)
+            if phase == 255u8 { return false }
+            i += 1u64
+        } else {
+            return false
+        }
+    }
+    phase != 2u8
+}
+
+/// Unbind a single CPE 2.2 URI component `bytes[lo..hi]` into a `CpeValue` (NIST IR 7695 §6.1.3.2).
+priv fn unbind_value_uri(bytes: [u8], lo: u64, hi: u64) -> CpeValue fails { CpeError } {
+    if lo >= hi { return .Any }
+    if hi - lo == 1u64 && bytes[lo] == 45u8 { return .Na }
+    if hi - lo == 3u64 && bytes[lo] == 37u8 && bytes[lo + 1u64] == 48u8 && bytes[lo + 2u64] == 50u8 {
+        return .Any
+    }
+    let out: std.text.Builder = std.text.Builder.with_capacity((hi - lo) + 4u64)
+    let phase: u8 = 0u8
+    let i: u64 = lo
+    while i < hi {
+        let b: u8 = bytes[i]
+        if b == 37u8 {
+            if i + 2u64 >= hi { fail .InvalidPercentEncoding { at: i } }
+            let h1: u8 = HEX_DECODE[bytes[i + 1u64].to_u64()]
+            let h2: u8 = HEX_DECODE[bytes[i + 2u64].to_u64()]
+            if h1 == LUT_INVALID || h2 == LUT_INVALID { fail .InvalidPercentEncoding { at: i } }
+            let dec: u8 = (h1 << 4u8) | h2
+            if dec == 0x01u8 {
+                phase = wfn_dfa_step(phase, 2u8)
+                if phase == 255u8 { fail .InvalidWildcard { at: i } }
+                out.push_byte(63u8)
+            } else if dec == 0x02u8 {
+                phase = wfn_dfa_step(phase, 1u8)
+                if phase == 255u8 { fail .InvalidWildcard { at: i } }
+                out.push_byte(42u8)
+            } else if is_cpe_quotable_punct(dec) {
+                phase = wfn_dfa_step(phase, 0u8)
+                if phase == 255u8 { fail .InvalidWildcard { at: i } }
+                out.push_byte(92u8)
+                out.push_byte(dec & 127u8)
+            } else {
+                fail .InvalidPercentEncoding { at: i }
+            }
+            i += 3u64
+        } else if b == 45u8 || b == 46u8 {
+            phase = wfn_dfa_step(phase, 0u8)
+            if phase == 255u8 { fail .InvalidWildcard { at: i } }
+            out.push_byte(92u8)
+            out.push_byte(b)
+            i += 1u64
+        } else if is_ascii_alnum(b) || b == 95u8 {
+            phase = wfn_dfa_step(phase, 0u8)
+            if phase == 255u8 { fail .InvalidWildcard { at: i } }
+            out.push_byte(b & 127u8)
+            i += 1u64
+        } else {
+            fail .InvalidUnquotedChar { byte: b, at: i }
+        }
+    }
+    if phase == 2u8 { fail .InvalidWildcard { at: lo } }
+    .Value(out.finish())
+}
+
+/// Bind one `CpeValue` into CPE 2.2 URI encoding (NIST IR 7695 Table 6-1, lowercase `%xx`).
+priv fn bind_value_uri_into(v: CpeValue, mut out: std.text.Builder) {
+    match v {
+        .Any => {},
+        .Na => out.push_byte(45u8),
+        .Value(s) => {
+            if s == "\\-" {
+                out.push_str("%2d")
+                return
+            }
+            let bytes: [u8] = s
+            let i: u64 = 0u64
+            while i < bytes.len {
+                let b: u8 = bytes[i]
+                if b == 92u8 && i + 1u64 < bytes.len {
+                    let next: u8 = bytes[i + 1u64]
+                    if next == 45u8 || next == 46u8 {
+                        out.push_byte(next)
+                    } else {
+                        out.push_byte(37u8)
+                        out.push_byte(HEX_LOWER[(next >> 4u8).to_u64()])
+                        out.push_byte(HEX_LOWER[(next & 0x0Fu8).to_u64()])
+                    }
+                    i += 2u64
+                } else if b == 63u8 {
+                    out.push_str("%01")
+                    i += 1u64
+                } else if b == 42u8 {
+                    out.push_str("%02")
+                    i += 1u64
+                } else {
+                    out.push_byte(b)
+                    i += 1u64
+                }
+            }
+        },
+    }
+}
+
+/// Parse a CPE 2.2 URI binding (`cpe:/part:vendor:product:version:update:edition:language`),
+/// including unpacking of the extended `~edition~sw_edition~target_sw~target_hw~other` field (NIST IR 7695 §6.1.3).
+pub fn Cpe.parse_uri(input: str) -> Cpe fails { CpeError } {
+    let bytes: [u8] = input
+    if bytes.len < 5u64 || !slice_range_eq(bytes, 0u64, 5u64, "cpe:/") {
+        fail .InvalidPrefix
+    }
+    if bytes.len == 5u64 {
+        return Cpe.any()
+    }
+    let starts: [u64; 7] = [0u64; 7]
+    let ends: [u64; 7] = [0u64; 7]
+    let count: u64 = 0u64
+    let seg_start: u64 = 5u64
+    for i in 5u64..=bytes.len {
+        if i == bytes.len || bytes[i] == 58u8 {
+            if count >= 7u64 {
+                fail .InvalidFieldCount { expected: 7u64, found: count + 1u64 }
+            }
+            starts[count] = seg_start
+            ends[count] = i
+            count += 1u64
+            seg_start = i + 1u64
+        }
+    }
+
+    // Component 0: part
+    let part: CpePart = if ends[0u64] == starts[0u64] {
+        .Any
+    } else if ends[0u64] - starts[0u64] == 1u64 {
+        let c: u8 = ascii_lower_byte(bytes[starts[0u64]])
+        if c == 45u8 {
+            .Na
+        } else if c == 97u8 {
+            .Application
+        } else if c == 111u8 {
+            .OperatingSystem
+        } else if c == 104u8 {
+            .Hardware
+        } else {
+            fail .InvalidPart
+        }
+    } else {
+        fail .InvalidPart
+    }
+
+    let vendor: CpeValue = if count > 1u64 { unbind_value_uri(bytes, starts[1u64], ends[1u64])? } else { .Any }
+    let product: CpeValue = if count > 2u64 { unbind_value_uri(bytes, starts[2u64], ends[2u64])? } else { .Any }
+    let version: CpeValue = if count > 3u64 { unbind_value_uri(bytes, starts[3u64], ends[3u64])? } else { .Any }
+    let update: CpeValue = if count > 4u64 { unbind_value_uri(bytes, starts[4u64], ends[4u64])? } else { .Any }
+
+    let edition: CpeValue = .Any
+    let sw_edition: CpeValue = .Any
+    let target_sw: CpeValue = .Any
+    let target_hw: CpeValue = .Any
+    let other: CpeValue = .Any
+
+    if count > 5u64 && ends[5u64] > starts[5u64] {
+        let e_lo: u64 = starts[5u64]
+        let e_hi: u64 = ends[5u64]
+        if bytes[e_lo] == 126u8 {
+            // Packed ~edition~sw_edition~target_sw~target_hw~other
+            let p_starts: [u64; 5] = [0u64; 5]
+            let p_ends: [u64; 5] = [0u64; 5]
+            let p_count: u64 = 0u64
+            let p_seg: u64 = e_lo + 1u64
+            for i in (e_lo + 1u64)..=e_hi {
+                if i == e_hi || bytes[i] == 126u8 {
+                    if p_count >= 5u64 { fail .InvalidPackedEdition }
+                    p_starts[p_count] = p_seg
+                    p_ends[p_count] = i
+                    p_count += 1u64
+                    p_seg = i + 1u64
+                }
+            }
+            if p_count != 5u64 { fail .InvalidPackedEdition }
+            edition = unbind_value_uri(bytes, p_starts[0u64], p_ends[0u64])?
+            sw_edition = unbind_value_uri(bytes, p_starts[1u64], p_ends[1u64])?
+            target_sw = unbind_value_uri(bytes, p_starts[2u64], p_ends[2u64])?
+            target_hw = unbind_value_uri(bytes, p_starts[3u64], p_ends[3u64])?
+            other = unbind_value_uri(bytes, p_starts[4u64], p_ends[4u64])?
+        } else {
+            edition = unbind_value_uri(bytes, e_lo, e_hi)?
+        }
+    }
+
+    let language: CpeValue = if count > 6u64 { unbind_value_uri(bytes, starts[6u64], ends[6u64])? } else { .Any }
+
+    Cpe {
+        part,
+        vendor,
+        product,
+        version,
+        update,
+        edition,
+        language,
+        sw_edition,
+        target_sw,
+        target_hw,
+        other,
+    }
+}
+
+/// Format `c` as a NIST IR 7695 CPE 2.2 URI string (`cpe:/...`), packing extended attributes into
+/// `~edition~sw_edition~target_sw~target_hw~other` when any of `sw_edition`, `target_sw`, `target_hw`,
+/// or `other` is non-`ANY`, and trimming trailing empty (`ANY`) components.
+pub fn Cpe.to_uri(c: Cpe) -> str {
+    let b0: std.text.Builder = std.text.Builder.from_str(c.part.to_uri())
+    let b1: std.text.Builder = std.text.Builder.new()
+    bind_value_uri_into(c.vendor, mut b1)
+    let b2: std.text.Builder = std.text.Builder.new()
+    bind_value_uri_into(c.product, mut b2)
+    let b3: std.text.Builder = std.text.Builder.new()
+    bind_value_uri_into(c.version, mut b3)
+    let b4: std.text.Builder = std.text.Builder.new()
+    bind_value_uri_into(c.update, mut b4)
+    let b5: std.text.Builder = std.text.Builder.new()
+    let needs_pack: bool = !c.sw_edition.is_any() || !c.target_sw.is_any() || !c.target_hw.is_any() || !c.other.is_any()
+    if needs_pack {
+        b5.push_byte(126u8)
+        bind_value_uri_into(c.edition, mut b5)
+        b5.push_byte(126u8)
+        bind_value_uri_into(c.sw_edition, mut b5)
+        b5.push_byte(126u8)
+        bind_value_uri_into(c.target_sw, mut b5)
+        b5.push_byte(126u8)
+        bind_value_uri_into(c.target_hw, mut b5)
+        b5.push_byte(126u8)
+        bind_value_uri_into(c.other, mut b5)
+    } else {
+        bind_value_uri_into(c.edition, mut b5)
+    }
+    let b6: std.text.Builder = std.text.Builder.new()
+    bind_value_uri_into(c.language, mut b6)
+
+    let parts: [str; 7] = [
+        b0.finish(),
+        b1.finish(),
+        b2.finish(),
+        b3.finish(),
+        b4.finish(),
+        b5.finish(),
+        b6.finish(),
+    ]
+    let last_non_empty: u64 = 0u64
+    for i in 0u64..7u64 {
+        if !parts[i].is_empty() {
+            last_non_empty = i + 1u64
+        }
+    }
+    let out: std.text.Builder = std.text.Builder.with_capacity(64u64)
+    out.push_str("cpe:/")
+    for i in 0u64..last_non_empty {
+        if i > 0u64 { out.push_byte(58u8) }
+        out.push_str(parts[i])
+    }
+    out.finish()
+}
+
+/// Map a WFN attribute name slice `bytes[lo..hi]` to its index `0..=10`, or `255u8` if unknown.
+priv fn wfn_attr_index(bytes: [u8], lo: u64, hi: u64) -> u8 {
+    let n: u64 = hi - lo
+    if n == 4u64 && slice_range_eq(bytes, lo, hi, "part") { return 0u8 }
+    if n == 6u64 && slice_range_eq(bytes, lo, hi, "vendor") { return 1u8 }
+    if n == 7u64 && slice_range_eq(bytes, lo, hi, "product") { return 2u8 }
+    if n == 7u64 && slice_range_eq(bytes, lo, hi, "version") { return 3u8 }
+    if n == 6u64 && slice_range_eq(bytes, lo, hi, "update") { return 4u8 }
+    if n == 7u64 && slice_range_eq(bytes, lo, hi, "edition") { return 5u8 }
+    if n == 8u64 && slice_range_eq(bytes, lo, hi, "language") { return 6u8 }
+    if n == 10u64 && slice_range_eq(bytes, lo, hi, "sw_edition") { return 7u8 }
+    if n == 9u64 && slice_range_eq(bytes, lo, hi, "target_sw") { return 8u8 }
+    if n == 9u64 && slice_range_eq(bytes, lo, hi, "target_hw") { return 9u8 }
+    if n == 5u64 && slice_range_eq(bytes, lo, hi, "other") { return 10u8 }
+    255u8
+}
+
+/// Parse a CPE 2.3 Well-Formed Name binding (`wfn:[part="a",vendor="microsoft",...]`).
+pub fn Cpe.parse_wfn(input: str) -> Cpe fails { CpeError } {
+    let bytes: [u8] = input
+    if bytes.len < 6u64 || !slice_range_eq(bytes, 0u64, 5u64, "wfn:[") || bytes[bytes.len - 1u64] != 93u8 {
+        fail .InvalidPrefix
+    }
+    let cpe: Cpe = Cpe.any()
+    let body_lo: u64 = 5u64
+    let body_hi: u64 = bytes.len - 1u64
+    let pos: u64 = body_lo
+    while pos < body_hi && bytes[pos] == 32u8 { pos += 1u64 }
+    if pos == body_hi {
+        return cpe
+    }
+    let seen_mask: u16 = 0u16
+    while pos < body_hi {
+        while pos < body_hi && bytes[pos] == 32u8 { pos += 1u64 }
+        let k_start: u64 = pos
+        while pos < body_hi && bytes[pos] != 61u8 && bytes[pos] != 32u8 && bytes[pos] != 44u8 {
+            pos += 1u64
+        }
+        let k_end: u64 = pos
+        let attr_idx: u8 = wfn_attr_index(bytes, k_start, k_end)
+        if attr_idx == 255u8 { fail .UnknownWfnAttribute }
+        let bit: u16 = 1u16 << attr_idx.to_u16()
+        if (seen_mask & bit) != 0u16 { fail .DuplicateWfnAttribute }
+        seen_mask = seen_mask | bit
+
+        while pos < body_hi && bytes[pos] == 32u8 { pos += 1u64 }
+        if pos >= body_hi || bytes[pos] != 61u8 { fail .InvalidWfnSyntax { at: pos } }
+        pos += 1u64
+        while pos < body_hi && bytes[pos] == 32u8 { pos += 1u64 }
+        if pos >= body_hi { fail .InvalidWfnSyntax { at: pos } }
+
+        let val: CpeValue = .Any
+        let is_part_str: bool = false
+        let part_val: CpePart = .Any
+        if bytes[pos] == 34u8 {
+            // Double-quoted WFN AVSTRING
+            pos += 1u64
+            let v_start: u64 = pos
+            let escaped: bool = false
+            let closed: bool = false
+            while pos < body_hi {
+                let b: u8 = bytes[pos]
+                if escaped {
+                    escaped = false
+                    pos += 1u64
+                } else if b == 92u8 {
+                    escaped = true
+                    pos += 1u64
+                } else if b == 34u8 {
+                    closed = true
+                    break
+                } else {
+                    pos += 1u64
+                }
+            }
+            if !closed { fail .InvalidWfnSyntax { at: pos } }
+            let v_end: u64 = pos
+            pos += 1u64
+            if attr_idx == 0u8 {
+                if v_end - v_start != 1u64 { fail .InvalidPart }
+                let pc: u8 = ascii_lower_byte(bytes[v_start])
+                part_val = if pc == 97u8 {
+                    .Application
+                } else if pc == 111u8 {
+                    .OperatingSystem
+                } else if pc == 104u8 {
+                    .Hardware
+                } else {
+                    fail .InvalidPart
+                }
+                is_part_str = true
+            } else {
+                validate_wfn_avstring_range(bytes, v_start, v_end)?
+                if v_end - v_start == 1u64 && bytes[v_start] == 42u8 {
+                    val = .Any
+                } else {
+                    let vb: std.text.Builder = std.text.Builder.with_capacity(v_end - v_start)
+                    vb.push_str_range(input, v_start, v_end - v_start)
+                    val = .Value(vb.finish())
+                }
+            }
+        } else {
+            let v_start: u64 = pos
+            while pos < body_hi && bytes[pos] != 44u8 && bytes[pos] != 32u8 {
+                pos += 1u64
+            }
+            let v_end: u64 = pos
+            if slice_range_eq(bytes, v_start, v_end, "ANY") {
+                val = .Any
+                part_val = .Any
+                is_part_str = true
+            } else if slice_range_eq(bytes, v_start, v_end, "NA") {
+                val = .Na
+                part_val = .Na
+                is_part_str = true
+            } else {
+                fail .InvalidWfnSyntax { at: v_start }
+            }
+        }
+
+        if attr_idx == 0u8 {
+            if !is_part_str { fail .InvalidPart }
+            cpe.part = part_val
+        } else if attr_idx == 1u8 {
+            cpe.vendor = val
+        } else if attr_idx == 2u8 {
+            cpe.product = val
+        } else if attr_idx == 3u8 {
+            cpe.version = val
+        } else if attr_idx == 4u8 {
+            cpe.update = val
+        } else if attr_idx == 5u8 {
+            cpe.edition = val
+        } else if attr_idx == 6u8 {
+            cpe.language = val
+        } else if attr_idx == 7u8 {
+            cpe.sw_edition = val
+        } else if attr_idx == 8u8 {
+            cpe.target_sw = val
+        } else if attr_idx == 9u8 {
+            cpe.target_hw = val
+        } else {
+            cpe.other = val
+        }
+
+        while pos < body_hi && bytes[pos] == 32u8 { pos += 1u64 }
+        if pos < body_hi {
+            if bytes[pos] != 44u8 { fail .InvalidWfnSyntax { at: pos } }
+            pos += 1u64
+            while pos < body_hi && bytes[pos] == 32u8 { pos += 1u64 }
+            if pos >= body_hi { fail .InvalidWfnSyntax { at: pos } }
+        }
+    }
+    cpe
+}
+
+/// Append one WFN `key=val` entry to `out` (when `include_any` or `v` is non-`ANY`).
+priv fn push_wfn_attr(mut out: std.text.Builder, mut count: u64, key: str, v: CpeValue, include_any: bool) {
+    if !include_any && v.is_any() { return }
+    if count > 0u64 { out.push_byte(44u8) }
+    out.push_str(key)
+    out.push_byte(61u8)
+    match v {
+        .Any => out.push_str("ANY"),
+        .Na => out.push_str("NA"),
+        .Value(s) => {
+            out.push_byte(34u8)
+            out.push_str(s)
+            out.push_byte(34u8)
+        },
+    }
+    count += 1u64
+}
+
+/// Format `c` as a compact NIST IR 7695 WFN binding (`wfn:[...]`), omitting `ANY` attributes.
+pub fn Cpe.to_wfn(c: Cpe) -> str {
+    let out: std.text.Builder = std.text.Builder.with_capacity(96u64)
+    out.push_str("wfn:[")
+    let count: u64 = 0u64
+    if !(c.part is .Any) {
+        out.push_str("part=")
+        out.push_str(c.part.to_wfn())
+        count += 1u64
+    }
+    push_wfn_attr(mut out, mut count, "vendor", c.vendor, false)
+    push_wfn_attr(mut out, mut count, "product", c.product, false)
+    push_wfn_attr(mut out, mut count, "version", c.version, false)
+    push_wfn_attr(mut out, mut count, "update", c.update, false)
+    push_wfn_attr(mut out, mut count, "edition", c.edition, false)
+    push_wfn_attr(mut out, mut count, "language", c.language, false)
+    push_wfn_attr(mut out, mut count, "sw_edition", c.sw_edition, false)
+    push_wfn_attr(mut out, mut count, "target_sw", c.target_sw, false)
+    push_wfn_attr(mut out, mut count, "target_hw", c.target_hw, false)
+    push_wfn_attr(mut out, mut count, "other", c.other, false)
+    out.push_byte(93u8)
+    out.finish()
+}
+
+/// Format `c` as a full 11-attribute NIST IR 7695 WFN binding (including explicit `ANY` attributes).
+pub fn Cpe.to_wfn_full(c: Cpe) -> str {
+    let out: std.text.Builder = std.text.Builder.with_capacity(140u64)
+    out.push_str("wfn:[part=")
+    out.push_str(c.part.to_wfn())
+    let count: u64 = 1u64
+    push_wfn_attr(mut out, mut count, "vendor", c.vendor, true)
+    push_wfn_attr(mut out, mut count, "product", c.product, true)
+    push_wfn_attr(mut out, mut count, "version", c.version, true)
+    push_wfn_attr(mut out, mut count, "update", c.update, true)
+    push_wfn_attr(mut out, mut count, "edition", c.edition, true)
+    push_wfn_attr(mut out, mut count, "language", c.language, true)
+    push_wfn_attr(mut out, mut count, "sw_edition", c.sw_edition, true)
+    push_wfn_attr(mut out, mut count, "target_sw", c.target_sw, true)
+    push_wfn_attr(mut out, mut count, "target_hw", c.target_hw, true)
+    push_wfn_attr(mut out, mut count, "other", c.other, true)
+    out.push_byte(93u8)
+    out.finish()
+}
+
+/// Auto-detect and parse any official NIST IR 7695 CPE binding:
+/// - `cpe:2.3:...` (Formatted String binding)
+/// - `cpe:/...` (CPE 2.2 URI binding)
+/// - `wfn:[...]` (Well-Formed Name binding)
+pub fn Cpe.parse(input: str) -> Cpe fails { CpeError } {
+    if input.starts_with("cpe:2.3:") {
+        return Cpe.parse_fs(input)?
+    }
+    if input.starts_with("cpe:/") {
+        return Cpe.parse_uri(input)?
+    }
+    if input.starts_with("wfn:[") {
+        return Cpe.parse_wfn(input)?
+    }
+    fail .InvalidPrefix
+}
+
+/// Zero-allocation validator for CPE 2.3 Formatted String bindings (`@budget(max_heap_allocs: 0)`).
+pub fn is_valid_cpe_fs(input: str) -> bool {
+    let bytes: [u8] = input
+    if bytes.len < 8u64 || !slice_range_eq(bytes, 0u64, 8u64, "cpe:2.3:") {
+        return false
+    }
+    let field_idx: u64 = 0u64
+    let seg_start: u64 = 8u64
+    let escaped: bool = false
+    for i in 8u64..bytes.len {
+        let b: u8 = bytes[i]
+        if escaped {
+            escaped = false
+        } else if b == 92u8 {
+            escaped = true
+        } else if b == 58u8 {
+            if field_idx >= 10u64 { return false }
+            if !validate_fs_field_range(bytes, seg_start, i, field_idx == 0u64) { return false }
+            field_idx += 1u64
+            seg_start = i + 1u64
+        }
+    }
+    if escaped || field_idx != 10u64 { return false }
+    validate_fs_field_range(bytes, seg_start, bytes.len, false)
+}
+
+/// Zero-allocation validator for CPE 2.2 URI bindings (`@budget(max_heap_allocs: 0)`).
+pub fn is_valid_cpe_uri(input: str) -> bool {
+    let bytes: [u8] = input
+    if bytes.len < 5u64 || !slice_range_eq(bytes, 0u64, 5u64, "cpe:/") {
+        return false
+    }
+    if bytes.len == 5u64 { return true }
+    let count: u64 = 0u64
+    let seg_start: u64 = 5u64
+    for i in 5u64..=bytes.len {
+        if i == bytes.len || bytes[i] == 58u8 {
+            if count >= 7u64 { return false }
+            if count == 0u64 {
+                if i > seg_start {
+                    if i - seg_start != 1u64 { return false }
+                    let c: u8 = ascii_lower_byte(bytes[seg_start])
+                    if c != 45u8 && c != 97u8 && c != 111u8 && c != 104u8 { return false }
+                }
+            } else if count == 5u64 && i > seg_start && bytes[seg_start] == 126u8 {
+                let p_count: u64 = 0u64
+                let p_seg: u64 = seg_start + 1u64
+                for j in (seg_start + 1u64)..=i {
+                    if j == i || bytes[j] == 126u8 {
+                        if p_count >= 5u64 { return false }
+                        if !validate_uri_field_range(bytes, p_seg, j) { return false }
+                        p_count += 1u64
+                        p_seg = j + 1u64
+                    }
+                }
+                if p_count != 5u64 { return false }
+            } else {
+                if !validate_uri_field_range(bytes, seg_start, i) { return false }
+            }
+            count += 1u64
+            seg_start = i + 1u64
+        }
+    }
+    true
+}
+
+/// Zero-allocation validator for CPE 2.3 WFN bindings (`@budget(max_heap_allocs: 0)`).
+pub fn is_valid_cpe_wfn(input: str) -> bool {
+    let bytes: [u8] = input
+    if bytes.len < 6u64 || !slice_range_eq(bytes, 0u64, 5u64, "wfn:[") || bytes[bytes.len - 1u64] != 93u8 {
+        return false
+    }
+    let body_hi: u64 = bytes.len - 1u64
+    let pos: u64 = 5u64
+    while pos < body_hi && bytes[pos] == 32u8 { pos += 1u64 }
+    if pos == body_hi { return true }
+    let seen_mask: u16 = 0u16
+    while pos < body_hi {
+        while pos < body_hi && bytes[pos] == 32u8 { pos += 1u64 }
+        let k_start: u64 = pos
+        while pos < body_hi && bytes[pos] != 61u8 && bytes[pos] != 32u8 && bytes[pos] != 44u8 {
+            pos += 1u64
+        }
+        let attr_idx: u8 = wfn_attr_index(bytes, k_start, pos)
+        if attr_idx == 255u8 { return false }
+        let bit: u16 = 1u16 << attr_idx.to_u16()
+        if (seen_mask & bit) != 0u16 { return false }
+        seen_mask = seen_mask | bit
+        while pos < body_hi && bytes[pos] == 32u8 { pos += 1u64 }
+        if pos >= body_hi || bytes[pos] != 61u8 { return false }
+        pos += 1u64
+        while pos < body_hi && bytes[pos] == 32u8 { pos += 1u64 }
+        if pos >= body_hi { return false }
+        if bytes[pos] == 34u8 {
+            pos += 1u64
+            let v_start: u64 = pos
+            let escaped: bool = false
+            let closed: bool = false
+            while pos < body_hi {
+                let b: u8 = bytes[pos]
+                if escaped {
+                    escaped = false
+                    pos += 1u64
+                } else if b == 92u8 {
+                    escaped = true
+                    pos += 1u64
+                } else if b == 34u8 {
+                    closed = true
+                    break
+                } else {
+                    pos += 1u64
+                }
+            }
+            if !closed { return false }
+            let v_end: u64 = pos
+            pos += 1u64
+            if attr_idx == 0u8 {
+                if v_end - v_start != 1u64 { return false }
+                let pc: u8 = ascii_lower_byte(bytes[v_start])
+                if pc != 97u8 && pc != 111u8 && pc != 104u8 { return false }
+            } else {
+                let ok: bool = (try validate_wfn_avstring_range(bytes, v_start, v_end)).is_ok()
+                if !ok { return false }
+            }
+        } else {
+            let v_start: u64 = pos
+            while pos < body_hi && bytes[pos] != 44u8 && bytes[pos] != 32u8 { pos += 1u64 }
+            if !slice_range_eq(bytes, v_start, pos, "ANY") && !slice_range_eq(bytes, v_start, pos, "NA") {
+                return false
+            }
+        }
+        while pos < body_hi && bytes[pos] == 32u8 { pos += 1u64 }
+        if pos < body_hi {
+            if bytes[pos] != 44u8 { return false }
+            pos += 1u64
+            while pos < body_hi && bytes[pos] == 32u8 { pos += 1u64 }
+            if pos >= body_hi { return false }
+        }
+    }
+    true
+}
+
+/// Zero-allocation validator for any official NIST IR 7695 CPE binding (`@budget(max_heap_allocs: 0)`).
+pub fn is_valid_cpe(input: str) -> bool {
+    let bytes: [u8] = input
+    if bytes.len >= 8u64 && slice_range_eq(bytes, 0u64, 8u64, "cpe:2.3:") {
+        return is_valid_cpe_fs(input)
+    }
+    if bytes.len >= 5u64 && slice_range_eq(bytes, 0u64, 5u64, "cpe:/") {
+        return is_valid_cpe_uri(input)
+    }
+    if bytes.len >= 6u64 && slice_range_eq(bytes, 0u64, 5u64, "wfn:[") {
+        return is_valid_cpe_wfn(input)
+    }
+    false
+}

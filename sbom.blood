@@ -1,0 +1,475 @@
+/// CycloneDX / SPDX SBOM utilities: JSON serialization for `Purl`, `Cpe`, and `VulnRef`,
+/// strict CVE / GHSA / OSV vulnerability reference parsers and zero-allocation validators,
+/// and deterministic `purl_to_cpe_candidates` SBOM correlation.
+namespace purl_cpe
+
+/// Serialize `p` as a compact RFC 8259 JSON object containing all PURL components and its canonical form.
+pub fn Purl.to_json(p: Purl) -> str {
+    let w: std.json.Writer = std.json.Writer.with_capacity(192u64)
+    w.begin_object()
+    w.field_str("scheme", p.scheme)
+    w.field_str("type", p.pkg_type)
+    if p.r#namespace is .Some(ns) {
+        w.field_str("namespace", ns)
+    } else {
+        w.field_null("namespace")
+    }
+    w.field_str("name", p.name)
+    if p.version is .Some(ver) {
+        w.field_str("version", ver)
+    } else {
+        w.field_null("version")
+    }
+    if p.qualifiers.is_empty() {
+        w.field_null("qualifiers")
+    } else {
+        w.key("qualifiers")
+        w.begin_object()
+        for i in 0u64..p.qualifiers.len() {
+            let pair: view (str, str) = p.qualifiers.get_view(i) ?? ("", "")
+            w.field_str(pair.0, pair.1)
+        }
+        w.end_object()
+    }
+    if p.subpath is .Some(sp) {
+        w.field_str("subpath", sp)
+    } else {
+        w.field_null("subpath")
+    }
+    w.field_str("canonical", p.to_canonical())
+    w.end_object()
+    w.finish()
+}
+
+/// Write one `CpeValue` field to a JSON writer (`Any` -> `"*"`, `Na` -> `"-"`, `Value(s)` -> `s`).
+priv fn write_cpe_value_json(mut w: std.json.Writer, key: str, v: CpeValue) {
+    match v {
+        .Any => w.field_str(key, "*"),
+        .Na => w.field_str(key, "-"),
+        .Value(s) => w.field_str(key, s),
+    }
+}
+
+/// Serialize `c` as a compact RFC 8259 JSON object containing all 11 WFN attributes plus FS, URI, and WFN bindings.
+pub fn Cpe.to_json(c: Cpe) -> str {
+    let w: std.json.Writer = std.json.Writer.with_capacity(320u64)
+    w.begin_object()
+    w.field_str("part", c.part.to_fs())
+    write_cpe_value_json(mut w, "vendor", c.vendor)
+    write_cpe_value_json(mut w, "product", c.product)
+    write_cpe_value_json(mut w, "version", c.version)
+    write_cpe_value_json(mut w, "update", c.update)
+    write_cpe_value_json(mut w, "edition", c.edition)
+    write_cpe_value_json(mut w, "language", c.language)
+    write_cpe_value_json(mut w, "sw_edition", c.sw_edition)
+    write_cpe_value_json(mut w, "target_sw", c.target_sw)
+    write_cpe_value_json(mut w, "target_hw", c.target_hw)
+    write_cpe_value_json(mut w, "other", c.other)
+    w.field_str("fs", c.to_fs())
+    w.field_str("uri", c.to_uri())
+    w.field_str("wfn", c.to_wfn())
+    w.end_object()
+    w.finish()
+}
+
+/// Parsed vulnerability advisory identifier (CVE, GitHub Security Advisory, or OSV advisory).
+@derive(Eq, Show)
+pub enum VulnRef {
+    /// Common Vulnerabilities and Exposures identifier (`CVE-YYYY-NNNN+`).
+    Cve {
+        /// 4-digit assignment year (`>= 1999`).
+        pub year: u32,
+        /// Numeric sequence identifier (`>= 4` digits, non-zero).
+        pub sequence: u64,
+        /// Canonical uppercase string (e.g. `"CVE-2021-44228"`).
+        pub canonical: str,
+    },
+    /// GitHub Security Advisory (`GHSA-xxxx-xxxx-xxxx` using the 20-char GHSA alphabet).
+    Ghsa {
+        /// Canonical identifier (`"GHSA-xxxx-xxxx-xxxx"`, lowercase body).
+        pub canonical: str,
+    },
+    /// Open Source Vulnerability (OSV) advisory (`RUSTSEC-...`, `PYSEC-...`, `GO-...`, `DSA-...`, `OSV-...`, `MAL-...`, etc.).
+    Osv {
+        /// Uppercase ecosystem/database prefix (e.g. `"RUSTSEC"`, `"PYSEC"`, `"GO"`, `"DSA"`, `"RHSA"`).
+        pub prefix: str,
+        /// Canonical full advisory ID (e.g. `"RUSTSEC-2023-0001"`).
+        pub canonical: str,
+    },
+}
+
+/// Zero-allocation validator for CVE identifiers (`CVE-YYYY-NNNN+`, case-insensitive, year >= 1999, >= 4 sequence digits).
+pub fn is_valid_cve(input: str) -> bool {
+    let b: [u8] = input
+    // Minimum length: "CVE-1999-0001" = 13 bytes
+    if b.len < 13u64 { return false }
+    if !slice_range_eq_lower(b, 0u64, 4u64, "cve-") { return false }
+    if b[8u64] != 45u8 { return false }
+    let year: u32 = 0u32
+    for i in 4u64..8u64 {
+        let d: u8 = b[i]
+        if !is_ascii_digit(d) { return false }
+        year = year * 10u32 + (d - 48u8).to_u32()
+    }
+    if year < 1999u32 { return false }
+    let seq_len: u64 = b.len - 9u64
+    if seq_len < 4u64 || seq_len > 15u64 { return false }
+    let non_zero: bool = false
+    for i in 9u64..b.len {
+        let d: u8 = b[i]
+        if !is_ascii_digit(d) { return false }
+        if d != 48u8 { non_zero = true }
+    }
+    non_zero
+}
+
+/// Zero-allocation validator for GitHub Security Advisories (`GHSA-xxxx-xxxx-xxxx`, case-insensitive,
+/// body restricted to the official 20-char unambiguous alphabet `[23456789cfghjmpqrvwx]`).
+pub fn is_valid_ghsa(input: str) -> bool {
+    let b: [u8] = input
+    // Exact length: "GHSA-xxxx-xxxx-xxxx" = 19 bytes
+    if b.len != 19u64 { return false }
+    if !slice_range_eq_lower(b, 0u64, 5u64, "ghsa-") { return false }
+    if b[9u64] != 45u8 || b[14u64] != 45u8 { return false }
+    for i in 5u64..9u64 {
+        if GHSA_CHAR_LUT[b[i].to_u64()] == 0u8 { return false }
+    }
+    for i in 10u64..14u64 {
+        if GHSA_CHAR_LUT[b[i].to_u64()] == 0u8 { return false }
+    }
+    for i in 15u64..19u64 {
+        if GHSA_CHAR_LUT[b[i].to_u64()] == 0u8 { return false }
+    }
+    true
+}
+
+/// Parse a CVE, GHSA, or OSV vulnerability reference string into a typed, canonical `VulnRef`.
+pub fn VulnRef.parse(input: str) -> VulnRef fails { VulnRefError } {
+    let b: [u8] = input
+    if b.len == 0u64 { fail .Empty }
+
+    // 1. CVE-YYYY-NNNN+
+    if b.len >= 4u64 && slice_range_eq_lower(b, 0u64, 4u64, "cve-") {
+        if b.len < 13u64 || b[8u64] != 45u8 { fail .InvalidFormat }
+        let year: u32 = 0u32
+        for i in 4u64..8u64 {
+            let d: u8 = b[i]
+            if !is_ascii_digit(d) { fail .InvalidYear }
+            year = year * 10u32 + (d - 48u8).to_u32()
+        }
+        if year < 1999u32 { fail .InvalidYear }
+        let seq_len: u64 = b.len - 9u64
+        if seq_len < 4u64 || seq_len > 15u64 { fail .InvalidSequence }
+        let seq: u64 = 0u64
+        for i in 9u64..b.len {
+            let d: u8 = b[i]
+            if !is_ascii_digit(d) { fail .InvalidSequence }
+            seq = seq * 10u64 + (d - 48u8).to_u64()
+        }
+        if seq == 0u64 { fail .InvalidSequence }
+        let out: std.text.Builder = std.text.Builder.with_capacity(b.len)
+        out.push_str("CVE-")
+        out.push_str_range(input, 4u64, b.len - 4u64)
+        return .Cve { year, sequence: seq, canonical: out.finish() }
+    }
+
+    // 2. GHSA-xxxx-xxxx-xxxx
+    if b.len >= 5u64 && slice_range_eq_lower(b, 0u64, 5u64, "ghsa-") {
+        if !is_valid_ghsa(input) { fail .InvalidFormat }
+        let out: std.text.Builder = std.text.Builder.with_capacity(19u64)
+        out.push_str("GHSA-")
+        for i in 5u64..19u64 {
+            out.push_byte(ascii_lower_byte(b[i]) & 127u8)
+        }
+        return .Ghsa { canonical: out.finish() }
+    }
+
+    // 3. OSV advisory: <PREFIX>-<BODY> (e.g. RUSTSEC-2023-0001, PYSEC-2022-42, GO-2024-1234, DSA-5678-1, RHSA-2024:1234)
+    let dash_pos: u64 = b.len
+    for i in 0u64..b.len {
+        if b[i] == 45u8 {
+            dash_pos = i
+            break
+        }
+    }
+    if dash_pos == b.len || dash_pos < 2u64 || dash_pos + 1u64 >= b.len {
+        fail .UnknownPrefix
+    }
+    if !is_ascii_alpha(b[0u64]) { fail .UnknownPrefix }
+    let prefix_b: std.text.Builder = std.text.Builder.with_capacity(dash_pos)
+    for i in 0u64..dash_pos {
+        let c: u8 = b[i]
+        if !is_ascii_alpha(c) && !is_ascii_digit(c) && c != 95u8 {
+            fail .UnknownPrefix
+        }
+        prefix_b.push_byte(ascii_upper_byte(c) & 127u8)
+    }
+    // Validate body characters: ASCII alphanumeric, `-`, `.`, `_`, `:`
+    let has_digit: bool = false
+    for i in (dash_pos + 1u64)..b.len {
+        let c: u8 = b[i]
+        if is_ascii_digit(c) {
+            has_digit = true
+        } else if !is_ascii_alpha(c) && c != 45u8 && c != 46u8 && c != 95u8 && c != 58u8 {
+            fail .InvalidFormat
+        }
+    }
+    if !has_digit { fail .InvalidFormat }
+
+    let prefix: str = prefix_b.finish()
+    let canon_b: std.text.Builder = std.text.Builder.with_capacity(b.len)
+    canon_b.push_str(prefix)
+    canon_b.push_byte(45u8)
+    canon_b.push_str_range(input, dash_pos + 1u64, b.len - (dash_pos + 1u64))
+    .Osv { prefix, canonical: canon_b.finish() }
+}
+
+/// Return the canonical string representation of a `VulnRef`.
+pub fn VulnRef.to_canonical(r: VulnRef) -> str {
+    match r {
+        .Cve { canonical, .. } => canonical.clone(),
+        .Ghsa { canonical } => canonical.clone(),
+        .Osv { canonical, .. } => canonical.clone(),
+    }
+}
+
+/// Serialize a `VulnRef` as a compact RFC 8259 JSON object.
+pub fn VulnRef.to_json(r: VulnRef) -> str {
+    let w: std.json.Writer = std.json.Writer.with_capacity(96u64)
+    w.begin_object()
+    match r {
+        .Cve { year, sequence, canonical } => {
+            w.field_str("kind", "cve")
+            w.field_u64("year", year.to_u64())
+            w.field_u64("sequence", sequence)
+            w.field_str("id", canonical)
+        },
+        .Ghsa { canonical } => {
+            w.field_str("kind", "ghsa")
+            w.field_str("id", canonical)
+        },
+        .Osv { prefix, canonical } => {
+            w.field_str("kind", "osv")
+            w.field_str("prefix", prefix)
+            w.field_str("id", canonical)
+        },
+    }
+    w.end_object()
+    w.finish()
+}
+
+/// Normalize a raw component into a lowercase CPE WFN literal (stripping leading `@` on npm scopes,
+/// replacing spaces with `_`, escaping punctuation).
+priv fn purl_token_to_cpe_value(raw: str) -> CpeValue {
+    let b: [u8] = raw
+    let lo: u64 = 0u64
+    if lo < b.len && b[lo] == 64u8 {
+        lo += 1u64
+    }
+    if lo >= b.len { return .Any }
+    let out: std.text.Builder = std.text.Builder.with_capacity(b.len - lo + 4u64)
+    for i in lo..b.len {
+        let c: u8 = ascii_lower_byte(b[i])
+        if c == 32u8 {
+            out.push_byte(95u8)
+        } else if is_ascii_alnum(c) || c == 95u8 {
+            out.push_byte(c & 127u8)
+        } else if is_cpe_quotable_punct(c) {
+            out.push_byte(92u8)
+            out.push_byte(c & 127u8)
+        }
+    }
+    if out.is_empty() { .Any } else { .Value(out.finish()) }
+}
+
+/// Extract a best-effort CPE vendor segment from a PURL namespace:
+/// - Maven reverse-DNS (`org.apache.logging.log4j` -> `apache`, `com.fasterxml.jackson.core` -> `fasterxml`)
+/// - Go module / Swift host path (`github.com/gorilla` -> `gorilla`)
+/// - Scoped npm (`@angular` -> `angular`)
+/// - Direct owner/vendor (`debian`, `microsoft`, `laravel`, etc.)
+priv fn extract_cpe_vendor(pkg_type: str, ns: str) -> CpeValue {
+    let b: [u8] = ns
+    if pkg_type == "maven" {
+        // Reverse-DNS groupId: skip leading TLD (`org.`, `com.`, `net.`, `io.`, `dev.`) when followed by another segment
+        let first_dot: u64 = b.len
+        for i in 0u64..b.len {
+            if b[i] == 46u8 {
+                first_dot = i
+                break
+            }
+        }
+        if first_dot < b.len {
+            let is_tld: bool = slice_range_eq_lower(b, 0u64, first_dot, "org")
+                || slice_range_eq_lower(b, 0u64, first_dot, "com")
+                || slice_range_eq_lower(b, 0u64, first_dot, "net")
+                || slice_range_eq_lower(b, 0u64, first_dot, "io")
+                || slice_range_eq_lower(b, 0u64, first_dot, "dev")
+            if is_tld {
+                let seg_lo: u64 = first_dot + 1u64
+                let seg_hi: u64 = b.len
+                for i in seg_lo..b.len {
+                    if b[i] == 46u8 {
+                        seg_hi = i
+                        break
+                    }
+                }
+                if seg_hi > seg_lo {
+                    let tb: std.text.Builder = std.text.Builder.with_capacity(seg_hi - seg_lo)
+                    tb.push_str_range(ns, seg_lo, seg_hi - seg_lo)
+                    return purl_token_to_cpe_value(tb.finish())
+                }
+            }
+        }
+    }
+    if pkg_type == "golang" || pkg_type == "swift" {
+        // Host/owner/subpath -> pick the segment after the last `/` (owner) if present
+        let last_slash: u64 = b.len
+        let i: u64 = b.len
+        while i > 0u64 {
+            i -= 1u64
+            if b[i] == 47u8 {
+                last_slash = i
+                break
+            }
+        }
+        if last_slash < b.len && last_slash + 1u64 < b.len {
+            let tb: std.text.Builder = std.text.Builder.with_capacity(b.len - (last_slash + 1u64))
+            tb.push_str_range(ns, last_slash + 1u64, b.len - (last_slash + 1u64))
+            return purl_token_to_cpe_value(tb.finish())
+        }
+    }
+    purl_token_to_cpe_value(ns)
+}
+
+/// Map a PURL type to its standard NVD CPE `target_sw` tag when an ecosystem-specific one exists.
+priv fn purl_type_to_target_sw(pkg_type: str) -> CpeValue {
+    if pkg_type == "npm" { return .Value("node\\.js") }
+    if pkg_type == "pypi" { return .Value("python") }
+    if pkg_type == "cargo" { return .Value("rust") }
+    if pkg_type == "golang" { return .Value("go") }
+    if pkg_type == "gem" { return .Value("ruby") }
+    if pkg_type == "maven" { return .Value("java") }
+    if pkg_type == "composer" { return .Value("php") }
+    if pkg_type == "nuget" { return .Value("\\.net") }
+    if pkg_type == "swift" { return .Value("swift") }
+    if pkg_type == "cpan" { return .Value("perl") }
+    if pkg_type == "cran" { return .Value("r") }
+    if pkg_type == "pub" { return .Value("dart") }
+    .Any
+}
+
+/// Replace `-` with `_` in a raw package name (common NVD CPE naming convention, e.g. `spring-boot` -> `spring_boot`).
+priv fn hyphens_to_underscores(s: str) -> str {
+    let b: [u8] = s
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(b.len)
+    for i in 0u64..b.len {
+        let c: u8 = ascii_lower_byte(b[i])
+        if c == 45u8 {
+            out.push_byte(95u8)
+        } else {
+            out.push_byte(c)
+        }
+    }
+    out.to_str() ?? ""
+}
+
+/// Push `cand` into `out` only if an equal `Cpe` is not already present.
+priv fn push_unique_cpe(mut out: Vec<Cpe>, move cand: Cpe) {
+    for i in 0u64..out.len() {
+        let existing: view Cpe = out.get_view(i) ?? Cpe.any()
+        if existing == cand { return }
+    }
+    out.push(move cand)
+}
+
+/// Generate ranked NIST CPE 2.3 candidate identifiers from a `Purl` for SBOM-to-NVD correlation.
+///
+/// Ranking order (most specific to broadest fallback):
+/// 1. Derived vendor + product + version + ecosystem `target_sw` (when namespace/vendor is known).
+/// 2. Derived vendor + underscore-normalized product (when `name` contains `-`).
+/// 3. Wildcard vendor (`*`) + product + version + ecosystem `target_sw`.
+/// 4. Wildcard vendor (`*`) + product + version + wildcard `target_sw` (`*`) for general NVD matching.
+pub fn purl_to_cpe_candidates(purl: Purl) -> Vec<Cpe> {
+    let out: Vec<Cpe> = Vec.with_capacity<Cpe>(4u64)
+    let product: CpeValue = purl_token_to_cpe_value(purl.name)
+    let version: CpeValue = match purl.version {
+        .Some(v) => purl_token_to_cpe_value(v),
+        .None => .Any,
+    }
+    let target_sw: CpeValue = purl_type_to_target_sw(purl.pkg_type)
+    let vendor: CpeValue = match purl.r#namespace {
+        .Some(ns) => extract_cpe_vendor(purl.pkg_type, ns),
+        .None => .Any,
+    }
+    let base: Cpe = Cpe {
+        part: .Application,
+        vendor: vendor.clone(),
+        product: product.clone(),
+        version: version.clone(),
+        update: .Any,
+        edition: .Any,
+        language: .Any,
+        sw_edition: .Any,
+        target_sw: target_sw.clone(),
+        target_hw: .Any,
+        other: .Any,
+    }
+    push_unique_cpe(mut out, move base)
+
+    // Alternate underscore product variant when name contains hyphens (NVD uses `_` heavily)
+    if purl.name.contains("-") {
+        let alt_prod: CpeValue = purl_token_to_cpe_value(hyphens_to_underscores(purl.name))
+        let alt_cpe: Cpe = Cpe {
+            part: .Application,
+            vendor: vendor.clone(),
+            product: alt_prod,
+            version: version.clone(),
+            update: .Any,
+            edition: .Any,
+            language: .Any,
+            sw_edition: .Any,
+            target_sw: target_sw.clone(),
+            target_hw: .Any,
+            other: .Any,
+        }
+        push_unique_cpe(mut out, move alt_cpe)
+    }
+
+    // Wildcard vendor with ecosystem target_sw
+    if !vendor.is_any() {
+        let wild_vendor: Cpe = Cpe {
+            part: .Application,
+            vendor: .Any,
+            product: product.clone(),
+            version: version.clone(),
+            update: .Any,
+            edition: .Any,
+            language: .Any,
+            sw_edition: .Any,
+            target_sw: target_sw.clone(),
+            target_hw: .Any,
+            other: .Any,
+        }
+        push_unique_cpe(mut out, move wild_vendor)
+    }
+
+    // Broadest fallback: wildcard vendor and wildcard target_sw (matches NVD entries without target_sw)
+    if !target_sw.is_any() || !vendor.is_any() {
+        let broad: Cpe = Cpe {
+            part: .Application,
+            vendor: .Any,
+            product: product.clone(),
+            version: version.clone(),
+            update: .Any,
+            edition: .Any,
+            language: .Any,
+            sw_edition: .Any,
+            target_sw: .Any,
+            target_hw: .Any,
+            other: .Any,
+        }
+        push_unique_cpe(mut out, move broad)
+    }
+
+    out
+}

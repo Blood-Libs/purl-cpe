@@ -1,0 +1,340 @@
+/// NIST IR 7696 (CPE 2.3 Name Matching Specification): exact 4-valued set-theoretic matching
+/// (`Equal`, `Superset`, `Subset`, `Disjoint`), case-insensitive logical-character wildcard
+/// evaluation (`*` and `?` 0-or-1 semantics, backslash-escaped literal character counting),
+/// and full 11-attribute WFN comparison — 100% zero-allocation (`@budget(max_heap_allocs: 0)`).
+namespace purl_cpe
+
+/// Set-theoretic relation between a `source` CPE (pattern) and a `target` CPE (NIST IR 7696 Table 6-1).
+@derive(Copy, Eq, Show)
+pub enum CpeRelation {
+    /// `source` and `target` denote the exact same set (`=`).
+    Equal,
+    /// `source` is strictly more general than `target` (`⊃`).
+    Superset,
+    /// `source` is strictly more specific than `target` (`⊂`).
+    Subset,
+    /// `source` and `target` are disjoint or incomparable (`≠`).
+    Disjoint,
+}
+
+/// Invert a `CpeRelation` for swapped operands (`Subset <-> Superset`, `Equal`/`Disjoint` invariant).
+@inline
+pub fn CpeRelation.invert(r: CpeRelation) -> CpeRelation {
+    match r {
+        .Equal => .Equal,
+        .Superset => .Subset,
+        .Subset => .Superset,
+        .Disjoint => .Disjoint,
+    }
+}
+
+/// Wildcard specification on either end (leading or trailing) of a NIST IR 7695 WFN AVSTRING.
+/// `kind`: `0` = none, `1` = `*` (0..∞ chars), `2` = `count` contiguous `?`s (0..=`count` chars).
+@derive(Copy, Eq)
+priv struct EndWild {
+    priv kind: u8,
+    priv count: u64,
+}
+
+/// Decomposed view of a WFN AVSTRING into `(leading_wild, core_byte_range, core_logical_len, trailing_wild)`.
+/// Uses zero heap allocations.
+@derive(Copy, Eq)
+priv struct ParsedAv {
+    priv lead: EndWild,
+    priv core_lo: u64,
+    priv core_hi: u64,
+    priv core_chars: u64,
+    priv trail: EndWild,
+}
+
+/// Count logical characters (treating `\x` as 1 logical character) in `bytes[lo..hi]`.
+@inline
+priv fn count_logical_chars(bytes: [u8], lo: u64, hi: u64) -> u64 {
+    let n: u64 = 0u64
+    let i: u64 = lo
+    while i < hi {
+        if bytes[i] == 92u8 && i + 1u64 < hi {
+            i += 2u64
+        } else {
+            i += 1u64
+        }
+        n += 1u64
+    }
+    n
+}
+
+/// Decompose a valid WFN AVSTRING slice into leading wildcards, literal core, and trailing wildcards.
+priv fn decompose_avstring(bytes: [u8]) -> ParsedAv {
+    let n: u64 = bytes.len
+    let lo: u64 = 0u64
+    let lead: EndWild = EndWild { kind: 0u8, count: 0u64 }
+    if lo < n && bytes[lo] == 42u8 {
+        lead = EndWild { kind: 1u8, count: 0u64 }
+        lo += 1u64
+    } else {
+        let q: u64 = 0u64
+        while lo < n && bytes[lo] == 63u8 {
+            q += 1u64
+            lo += 1u64
+        }
+        if q > 0u64 {
+            lead = EndWild { kind: 2u8, count: q }
+        }
+    }
+
+    // Find end of core (note: trailing '?' or '*' is unquoted only if preceded by an even number of '\')
+    let hi: u64 = n
+    let trail: EndWild = EndWild { kind: 0u8, count: 0u64 }
+    if hi > lo {
+        // Scan forward from `lo` to locate the first unquoted trailing wildcard cleanly
+        let i: u64 = lo
+        let first_trail: u64 = n
+        while i < n {
+            if bytes[i] == 92u8 && i + 1u64 < n {
+                i += 2u64
+            } else if bytes[i] == 42u8 || bytes[i] == 63u8 {
+                first_trail = i
+                break
+            } else {
+                i += 1u64
+            }
+        }
+        if first_trail < n {
+            hi = first_trail
+            if bytes[first_trail] == 42u8 {
+                trail = EndWild { kind: 1u8, count: 0u64 }
+            } else {
+                trail = EndWild { kind: 2u8, count: n - first_trail }
+            }
+        }
+    }
+
+    ParsedAv {
+        lead,
+        core_lo: lo,
+        core_hi: hi,
+        core_chars: count_logical_chars(bytes, lo, hi),
+        trail,
+    }
+}
+
+/// Read the next logical character from WFN core `bytes[pos..hi]`, returning `(lowercased_byte, next_pos)`.
+@inline
+priv fn next_logical_byte(bytes: [u8], pos: u64, hi: u64) -> (u8, u64) {
+    if bytes[pos] == 92u8 && pos + 1u64 < hi {
+        (ascii_lower_byte(bytes[pos + 1u64]), pos + 2u64)
+    } else {
+        (ascii_lower_byte(bytes[pos]), pos + 1u64)
+    }
+}
+
+/// Check if `b_bytes[b_lo..b_hi]` matches `a_bytes[a_pos..a_hi]` starting at `a_pos` (case-insensitive logical chars).
+priv fn logical_prefix_matches(
+    a_bytes: [u8],
+    a_pos: u64,
+    a_hi: u64,
+    b_bytes: [u8],
+    b_lo: u64,
+    b_hi: u64,
+) -> bool {
+    let pa: u64 = a_pos
+    let pb: u64 = b_lo
+    while pb < b_hi {
+        if pa >= a_hi { return false }
+        let (ca, next_a) = next_logical_byte(a_bytes, pa, a_hi)
+        let (cb, next_b) = next_logical_byte(b_bytes, pb, b_hi)
+        if ca != cb { return false }
+        pa = next_a
+        pb = next_b
+    }
+    true
+}
+
+/// True iff every string matched by pattern `a` is also matched by pattern `b` (`L(a) ⊆ L(b)`).
+/// Exact O(|a| * |b|) decision procedure over NIST IR 7695 leading/trailing `*` and `?` patterns;
+/// guarantees zero heap allocations and exact algebraic duality (`Subset <-> Superset`).
+priv fn av_language_subset(a_bytes: [u8], a: ParsedAv, b_bytes: [u8], b: ParsedAv) -> bool {
+    // Case 1: B has empty core (e.g. `*` or `???`)
+    if b.core_chars == 0u64 {
+        if b.lead.kind == 1u8 || b.trail.kind == 1u8 {
+            return true
+        }
+        // B is pure Q(max_b): accepts all strings of length 0..=max_b
+        let max_b: u64 = b.lead.count + b.trail.count
+        if a.lead.kind == 1u8 || a.trail.kind == 1u8 {
+            return false
+        }
+        let max_a: u64 = a.lead.count + a.core_chars + a.trail.count
+        return max_a <= max_b
+    }
+
+    // Case 2: A has empty core but B has non-empty core -> "" ∈ L(A) \ L(B)
+    if a.core_chars == 0u64 {
+        return false
+    }
+
+    // Case 3: Both cores non-empty; B's core must appear inside A's core at some logical offset `char_off`
+    // such that A's prefix fits inside B.lead and A's suffix fits inside B.trail.
+    if b.core_chars > a.core_chars {
+        return false
+    }
+
+    let char_off: u64 = 0u64
+    let byte_off: u64 = a.core_lo
+    let max_off: u64 = a.core_chars - b.core_chars
+    while char_off <= max_off {
+        let prefix_fits: bool = if b.lead.kind == 1u8 {
+            true
+        } else if b.lead.kind == 2u8 {
+            a.lead.kind != 1u8 && (a.lead.count + char_off <= b.lead.count)
+        } else {
+            a.lead.kind == 0u8 && char_off == 0u64
+        }
+
+        if prefix_fits {
+            let rem_chars: u64 = a.core_chars - (char_off + b.core_chars)
+            let suffix_fits: bool = if b.trail.kind == 1u8 {
+                true
+            } else if b.trail.kind == 2u8 {
+                a.trail.kind != 1u8 && (rem_chars + a.trail.count <= b.trail.count)
+            } else {
+                a.trail.kind == 0u8 && rem_chars == 0u64
+            }
+
+            if suffix_fits && logical_prefix_matches(a_bytes, byte_off, a.core_hi, b_bytes, b.core_lo, b.core_hi) {
+                return true
+            }
+        }
+
+        if char_off == max_off { break }
+        let (_, next_byte) = next_logical_byte(a_bytes, byte_off, a.core_hi)
+        byte_off = next_byte
+        char_off += 1u64
+    }
+    false
+}
+
+/// Compare two WFN attribute-value strings (`source` vs `target`) per NIST IR 7696 §6.3.2.
+///
+/// Supports case-insensitive ASCII matching, unquoted `*` (0..∞ chars), unquoted `?` (0..1 logical char
+/// per `?`), backslash-escaped literal characters (`\-`, `\?`, `\*`, `\\` counted as 1 logical char),
+/// and symmetric wildcard-vs-wildcard language inclusion. Zero heap allocations (`@budget(max_heap_allocs: 0)`).
+pub fn compare_avstring(source: str, target: str) -> CpeRelation {
+    let sb: [u8] = source
+    let tb: [u8] = target
+    let pa: ParsedAv = decompose_avstring(sb)
+    let pb: ParsedAv = decompose_avstring(tb)
+    let s_sub_t: bool = av_language_subset(sb, pa, tb, pb)
+    let t_sub_s: bool = av_language_subset(tb, pb, sb, pa)
+    if s_sub_t && t_sub_s { return .Equal }
+    if s_sub_t { return .Subset }
+    if t_sub_s { return .Superset }
+    .Disjoint
+}
+
+/// Compare two `CpePart` attributes per NIST IR 7696 Table 6-2 (zero heap allocations).
+pub fn compare_part(source: CpePart, target: CpePart) -> CpeRelation {
+    if source == target { return .Equal }
+    if source is .Any { return .Superset }
+    if target is .Any { return .Subset }
+    .Disjoint
+}
+
+/// Compare two `CpeValue` attributes per NIST IR 7696 Table 6-2 (zero heap allocations).
+pub fn compare_value(source: CpeValue, target: CpeValue) -> CpeRelation {
+    match (source, target) {
+        (.Any, .Any) => .Equal,
+        (.Any, _) => .Superset,
+        (_, .Any) => .Subset,
+        (.Na, .Na) => .Equal,
+        (.Na, _) => .Disjoint,
+        (_, .Na) => .Disjoint,
+        (.Value(sv), .Value(tv)) => compare_avstring(sv, tv),
+    }
+}
+
+/// Combine 11 per-attribute `CpeRelation` results per NIST IR 7696 Section 7, Table 7-2.
+priv fn combine_relations(rels: [CpeRelation; 11]) -> CpeRelation {
+    let has_subset: bool = false
+    let has_superset: bool = false
+    for i in 0u64..11u64 {
+        match rels[i] {
+            .Disjoint => return .Disjoint,
+            .Subset => has_subset = true,
+            .Superset => has_superset = true,
+            .Equal => {},
+        }
+    }
+    if has_subset && has_superset { return .Disjoint }
+    if has_subset { return .Subset }
+    if has_superset { return .Superset }
+    .Equal
+}
+
+/// Compare two CPE 2.3 Well-Formed Names (`source` vs `target`) per NIST IR 7696 Section 7.
+/// Zero heap allocations (`@budget(max_heap_allocs: 0)`).
+pub fn cpe_compare(source: Cpe, target: Cpe) -> CpeRelation {
+    let rels: [CpeRelation; 11] = [
+        compare_part(source.part, target.part),
+        compare_value(source.vendor, target.vendor),
+        compare_value(source.product, target.product),
+        compare_value(source.version, target.version),
+        compare_value(source.update, target.update),
+        compare_value(source.edition, target.edition),
+        compare_value(source.language, target.language),
+        compare_value(source.sw_edition, target.sw_edition),
+        compare_value(source.target_sw, target.target_sw),
+        compare_value(source.target_hw, target.target_hw),
+        compare_value(source.other, target.other),
+    ]
+    combine_relations(rels)
+}
+
+/// Method alias for `cpe_compare(source, target)`.
+pub fn Cpe.compare(source: Cpe, target: Cpe) -> CpeRelation {
+    cpe_compare(source, target)
+}
+
+/// True iff `cpe_compare(source, target)` is `CpeRelation.Equal` (NIST IR 7696 `CPE_Name_Match_Equal`).
+pub fn Cpe.is_equal(source: Cpe, target: Cpe) -> bool {
+    cpe_compare(source, target) is .Equal
+}
+
+/// True iff `cpe_compare(source, target)` is `CpeRelation.Superset` (NIST IR 7696 `CPE_Name_Match_Superset`).
+pub fn Cpe.is_superset(source: Cpe, target: Cpe) -> bool {
+    cpe_compare(source, target) is .Superset
+}
+
+/// True iff `cpe_compare(source, target)` is `CpeRelation.Subset` (NIST IR 7696 `CPE_Name_Match_Subset`).
+pub fn Cpe.is_subset(source: Cpe, target: Cpe) -> bool {
+    cpe_compare(source, target) is .Subset
+}
+
+/// True iff `cpe_compare(source, target)` is `CpeRelation.Disjoint` (NIST IR 7696 `CPE_Name_Match_Disjoint`).
+pub fn Cpe.is_disjoint(source: Cpe, target: Cpe) -> bool {
+    cpe_compare(source, target) is .Disjoint
+}
+
+/// True iff `source` (vulnerability/applicability pattern) covers `target` (asset CPE):
+/// `cpe_compare(source, target)` is `Equal` or `Superset`. Zero heap allocations.
+pub fn Cpe.matches(source: Cpe, target: Cpe) -> bool {
+    let r: CpeRelation = cpe_compare(source, target)
+    r is .Equal || r is .Superset
+}
+
+/// True iff `source` and `target` have non-empty intersection across all 11 attributes
+/// (no attribute pair is `Disjoint`, even when some attributes are `Subset` and others `Superset`).
+pub fn Cpe.overlaps(source: Cpe, target: Cpe) -> bool {
+    if compare_part(source.part, target.part) is .Disjoint { return false }
+    if compare_value(source.vendor, target.vendor) is .Disjoint { return false }
+    if compare_value(source.product, target.product) is .Disjoint { return false }
+    if compare_value(source.version, target.version) is .Disjoint { return false }
+    if compare_value(source.update, target.update) is .Disjoint { return false }
+    if compare_value(source.edition, target.edition) is .Disjoint { return false }
+    if compare_value(source.language, target.language) is .Disjoint { return false }
+    if compare_value(source.sw_edition, target.sw_edition) is .Disjoint { return false }
+    if compare_value(source.target_sw, target.target_sw) is .Disjoint { return false }
+    if compare_value(source.target_hw, target.target_hw) is .Disjoint { return false }
+    if compare_value(source.other, target.other) is .Disjoint { return false }
+    true
+}

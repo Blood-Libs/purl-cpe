@@ -1,0 +1,1428 @@
+/// Complete official `package-url/purl-spec` (ECMA-427 2nd Edition) conformance test suite.
+/// Covers 100% of all 613 upstream test cases across `tests/spec/specification-test.json` and
+/// all 44 `tests/types/*-test.json` files (upstream commit `08c6a3bbb36acdc284fda8270c805ba76e43f16a`).
+namespace purl_cpe
+
+priv fn check_parse_ok(
+    input: str,
+    exp_type: str,
+    exp_ns: Option<str>,
+    exp_name: str,
+    exp_ver: Option<str>,
+    exp_quals: Vec<(str, str)>,
+    exp_sub: Option<str>,
+) fails { PurlError } {
+    assert is_valid_purl(input)
+    let p: Purl = Purl.parse(input)?
+    assert p.scheme == "pkg"
+    assert p.pkg_type == exp_type
+    assert p.r#namespace == exp_ns
+    assert p.name == exp_name
+    assert p.version == exp_ver
+    assert p.qualifiers == exp_quals
+    assert p.subpath == exp_sub
+}
+
+priv fn check_parse_fail(input: str) {
+    assert !is_valid_purl(input)
+    let r: Result<Purl, PurlError> = try Purl.parse(input)
+    assert r.is_err()
+}
+
+priv fn check_parse_strict_fail(input: str) {
+    assert !is_valid_purl_strict(input)
+    let r: Result<Purl, PurlError> = try Purl.parse_strict(input)
+    assert r.is_err()
+}
+
+priv fn check_validate_ok(input: str, expected: str) fails { PurlError } {
+    assert is_valid_purl(input)
+    let p: Purl = Purl.parse(input)?
+    assert p.to_canonical() == expected
+}
+
+priv fn check_build_ok(
+    t: str,
+    move ns: Option<str>,
+    name: str,
+    move ver: Option<str>,
+    move quals: Vec<(str, str)>,
+    move sub: Option<str>,
+    expected: str,
+) fails { PurlError } {
+    let p: Purl = Purl.from_components(t, move ns, name, move ver, move quals, move sub)?
+    assert p.to_canonical() == expected
+}
+
+priv fn check_build_fail(
+    t: str,
+    move ns: Option<str>,
+    name: str,
+    move ver: Option<str>,
+    move quals: Vec<(str, str)>,
+    move sub: Option<str>,
+) {
+    let r: Result<Purl, PurlError> = try Purl.from_components(t, move ns, name, move ver, move quals, move sub)
+    assert r.is_err()
+}
+
+test "purl-spec official: specification-test (18 cases)" {
+    // specification-001 (required/parse): a scheme is always required
+    check_parse_fail("EnterpriseLibrary.Common@6.0.1304")
+    // specification-002 (required/parse): a scheme is always required
+    check_parse_fail("EnterpriseLibrary.Common@6.0.1304")
+    // specification-003 (required/parse): a type is always required
+    check_parse_fail("pkg:EnterpriseLibrary.Common@6.0.1304")
+    // specification-004 (required/parse): a type is always required
+    check_parse_fail("pkg:EnterpriseLibrary.Common@6.0.1304")
+    // specification-005 (required/build): a type is always required
+    check_build_fail("", move .None, "EnterpriseLibrary.Common", move .Some("6.0.1304"), move Vec.new<(str, str)>(), move .None)
+    // specification-006 (required/parse): check for invalid character in type
+    check_parse_fail("pkg:n&g?inx/nginx@0.8.9")
+    // specification-007 (required/build): check for null type
+    check_build_fail("", move .None, "nginx", move .Some("0.8.9"), move Vec.new<(str, str)>(), move .None)
+    // specification-008 (required/parse): check for type that starts with number
+    check_parse_fail("pkg:3nginx/nginx@0.8.9")
+    // specification-009 (required/build): check for type that starts with number
+    check_build_fail("", move .None, "nginx", move .Some("0.8.9"), move Vec.new<(str, str)>(), move .None)
+    // specification-010 (required/parse): check for colon in type
+    check_parse_fail("pkg:nginx:a/nginx@0.8.9")
+    // specification-011 (required/build): check for colon in type
+    check_build_fail("", move .None, "nginx", move .Some("0.8.9"), move Vec.new<(str, str)>(), move .None)
+    // specification-012 (required/parse): checks for invalid qualifier keys
+    check_parse_fail("pkg:npm/myartifact@1.0.0?in%20production=true")
+    // specification-013 (required/build): checks for invalid qualifier keys
+    check_build_fail("npm", move .None, "myartifact", move .Some("1.0.0"), move [("in production", "true")], move .None)
+    // specification-014 (required/parse): a name is required
+    check_parse_fail("pkg:maven/@1.3.4")
+    // specification-015 (required/build): a name is required
+    check_build_fail("maven", move .None, "", move .None, move Vec.new<(str, str)>(), move .None)
+    // specification-016 (required/parse): invalid encoded colon : between scheme and type
+    check_parse_fail("pkg%3Amaven/org.apache.commons/io")
+    // specification-017 (required/build): Build with multiple checksum
+    check_build_ok("generic", move .None, "openssl", move .Some("1.1.10g"), move [("checksum", "sha1:ad9503c3e994a4f,sha256:41bf9088b3a1e6c1ef1d")], move .None, "pkg:generic/openssl@1.1.10g?checksum=sha1:ad9503c3e994a4f%2Csha256:41bf9088b3a1e6c1ef1d")?
+    // specification-018 (required/validate): Roundtrip with multiple checksum
+    check_validate_ok("pkg:generic/bitwarderl?checksum=sha1:ad9503c3e994a4f%2Csha256:41bf9088b3a1e6c1ef1d", "pkg:generic/bitwarderl?checksum=sha1:ad9503c3e994a4f%2Csha256:41bf9088b3a1e6c1ef1d")?
+}
+
+test "purl-spec official: alpm-test (9 cases)" {
+    // alpm-001 (required/parse): Parse test for PURL type: alpm
+    check_parse_ok("pkg:alpm/arch/pacman@6.0.1-1?arch=x86_64", "alpm", .Some("arch"), "pacman", .Some("6.0.1-1"), [("arch", "x86_64")], .None)?
+    // alpm-002 (required/validate): Roundtrip test for PURL type: alpm
+    check_validate_ok("pkg:alpm/arch/pacman@6.0.1-1?arch=x86_64", "pkg:alpm/arch/pacman@6.0.1-1?arch=x86_64")?
+    // alpm-003 (required/build): Build test  for PURL type: alpm
+    check_build_ok("alpm", move .Some("arch"), "pacman", move .Some("6.0.1-1"), move [("arch", "x86_64")], move .None, "pkg:alpm/arch/pacman@6.0.1-1?arch=x86_64")?
+    // alpm-004 (required/parse): Parse test for PURL type: alpm
+    check_parse_ok("pkg:alpm/arch/python-pip@21.0-1?arch=any", "alpm", .Some("arch"), "python-pip", .Some("21.0-1"), [("arch", "any")], .None)?
+    // alpm-005 (required/validate): Roundtrip test for PURL type: alpm
+    check_validate_ok("pkg:alpm/arch/python-pip@21.0-1?arch=any", "pkg:alpm/arch/python-pip@21.0-1?arch=any")?
+    // alpm-006 (required/build): Build test  for PURL type: alpm
+    check_build_ok("alpm", move .Some("arch"), "python-pip", move .Some("21.0-1"), move [("arch", "any")], move .None, "pkg:alpm/arch/python-pip@21.0-1?arch=any")?
+    // alpm-007 (required/parse): Parse test for PURL type: alpm
+    check_parse_ok("pkg:alpm/arch/containers-common@1:0.47.4-4?arch=x86_64", "alpm", .Some("arch"), "containers-common", .Some("1:0.47.4-4"), [("arch", "x86_64")], .None)?
+    // alpm-008 (required/validate): Roundtrip test for PURL type: alpm
+    check_validate_ok("pkg:alpm/arch/containers-common@1:0.47.4-4?arch=x86_64", "pkg:alpm/arch/containers-common@1:0.47.4-4?arch=x86_64")?
+    // alpm-009 (required/build): Build test  for PURL type: alpm
+    check_build_ok("alpm", move .Some("arch"), "containers-common", move .Some("1:0.47.4-4"), move [("arch", "x86_64")], move .None, "pkg:alpm/arch/containers-common@1:0.47.4-4?arch=x86_64")?
+}
+
+test "purl-spec official: apk-test (6 cases)" {
+    // apk-001 (required/parse): Parse test for PURL type: apk
+    check_parse_ok("pkg:apk/alpine/curl@7.83.0-r0?arch=x86", "apk", .Some("alpine"), "curl", .Some("7.83.0-r0"), [("arch", "x86")], .None)?
+    // apk-002 (required/validate): Roundtrip test for PURL type: apk
+    check_validate_ok("pkg:apk/alpine/curl@7.83.0-r0?arch=x86", "pkg:apk/alpine/curl@7.83.0-r0?arch=x86")?
+    // apk-003 (required/build): Build test  for PURL type: apk
+    check_build_ok("apk", move .Some("alpine"), "curl", move .Some("7.83.0-r0"), move [("arch", "x86")], move .None, "pkg:apk/alpine/curl@7.83.0-r0?arch=x86")?
+    // apk-004 (required/parse): Parse test for PURL type: apk
+    check_parse_ok("pkg:apk/alpine/apk@2.12.9-r3?arch=x86", "apk", .Some("alpine"), "apk", .Some("2.12.9-r3"), [("arch", "x86")], .None)?
+    // apk-005 (required/validate): Roundtrip test for PURL type: apk
+    check_validate_ok("pkg:apk/alpine/apk@2.12.9-r3?arch=x86", "pkg:apk/alpine/apk@2.12.9-r3?arch=x86")?
+    // apk-006 (required/build): Build test  for PURL type: apk
+    check_build_ok("apk", move .Some("alpine"), "apk", move .Some("2.12.9-r3"), move [("arch", "x86")], move .None, "pkg:apk/alpine/apk@2.12.9-r3?arch=x86")?
+}
+
+test "purl-spec official: bazel-test (21 cases)" {
+    // bazel-001 (required/validate): bazel module with default registry
+    check_validate_ok("pkg:bazel/rules_java@7.8.0?repository_url=https://bcr.bazel.build/", "pkg:bazel/rules_java@7.8.0?repository_url=https:%2F%2Fbcr.bazel.build%2F")?
+    // bazel-002 (required/parse): bazel module with default registry
+    check_parse_ok("pkg:bazel/rules_java@7.8.0?repository_url=https://bcr.bazel.build/", "bazel", .None, "rules_java", .Some("7.8.0"), [("repository_url", "https://bcr.bazel.build/")], .None)?
+    // bazel-003 (required/build): bazel module with default registry
+    check_build_ok("bazel", move .None, "rules_java", move .Some("7.8.0"), move Vec.new<(str, str)>(), move .None, "pkg:bazel/rules_java@7.8.0")?
+    // bazel-004 (recommended/validate): bazel module with custom registry
+    check_validate_ok("pkg:bazel/rules_java@7.8.0?repository_url=https://example.org/bazel-registry/", "pkg:bazel/rules_java@7.8.0?repository_url=https:%2F%2Fexample.org%2Fbazel-registry%2F")?
+    // bazel-005 (required/parse): bazel module with custom registry
+    check_parse_ok("pkg:bazel/rules_java@7.8.0?repository_url=https://example.org/bazel-registry/", "bazel", .None, "rules_java", .Some("7.8.0"), [("repository_url", "https://example.org/bazel-registry/")], .None)?
+    // bazel-006 (recommended/build): bazel module with custom registry
+    check_build_ok("bazel", move .None, "rules_java", move .Some("7.8.0"), move [("repository_url", "https://example.org/bazel-registry")], move .None, "pkg:bazel/rules_java@7.8.0?repository_url=https:%2F%2Fexample.org%2Fbazel-registry")?
+    // bazel-007 (required/validate): bazel module with relaxed semver version
+    check_validate_ok("pkg:bazel/curl@8.8.0.bcr.1", "pkg:bazel/curl@8.8.0.bcr.1")?
+    // bazel-008 (required/parse): bazel module with relaxed semver version
+    check_parse_ok("pkg:bazel/curl@8.8.0.bcr.1", "bazel", .None, "curl", .Some("8.8.0.bcr.1"), Vec.new<(str, str)>(), .None)?
+    // bazel-009 (required/build): bazel module with relaxed semver version
+    check_build_ok("bazel", move .None, "curl", move .Some("8.8.0.bcr.1"), move Vec.new<(str, str)>(), move .None, "pkg:bazel/curl@8.8.0.bcr.1")?
+    // bazel-010 (required/validate): bazel module names are actually all lowercased, but this is not enforced by the PURL type spec for reasons
+    check_validate_ok("pkg:bazel/Curl@8.8.0.bcr.1", "pkg:bazel/Curl@8.8.0.bcr.1")?
+    // bazel-011 (required/parse): bazel module names are actually all lowercased, but this is not enforced by the PURL type spec for reasons
+    check_parse_ok("pkg:bazel/Curl@8.8.0.bcr.1", "bazel", .None, "Curl", .Some("8.8.0.bcr.1"), Vec.new<(str, str)>(), .None)?
+    // bazel-012 (required/build): bazel module names are actually all lowercased, but this is not enforced by the PURL type spec for reasons
+    check_build_ok("bazel", move .None, "Curl", move .Some("8.8.0.bcr.1"), move Vec.new<(str, str)>(), move .None, "pkg:bazel/Curl@8.8.0.bcr.1")?
+    // bazel-013 (required/validate): bazel module with multi-segment package
+    check_validate_ok("pkg:bazel/rules_java@8.5.0#java/runfiles", "pkg:bazel/rules_java@8.5.0#java/runfiles")?
+    // bazel-014 (required/parse): bazel module with multi-segment package
+    check_parse_ok("pkg:bazel/rules_java@8.5.0#java/runfiles", "bazel", .None, "rules_java", .Some("8.5.0"), Vec.new<(str, str)>(), .Some("java/runfiles"))?
+    // bazel-015 (required/build): bazel module with multi-segment package
+    check_build_ok("bazel", move .None, "rules_java", move .Some("8.5.0"), move Vec.new<(str, str)>(), move .Some("java/runfiles"), "pkg:bazel/rules_java@8.5.0#java/runfiles")?
+    // bazel-016 (required/validate): bazel module with target reference
+    check_validate_ok("pkg:bazel/rules_java@8.5.0#java/runfiles:runfiles", "pkg:bazel/rules_java@8.5.0#java/runfiles:runfiles")?
+    // bazel-017 (required/parse): bazel module with target reference
+    check_parse_ok("pkg:bazel/rules_java@8.5.0#java/runfiles:runfiles", "bazel", .None, "rules_java", .Some("8.5.0"), Vec.new<(str, str)>(), .Some("java/runfiles:runfiles"))?
+    // bazel-018 (required/build): bazel module with target reference
+    check_build_ok("bazel", move .None, "rules_java", move .Some("8.5.0"), move Vec.new<(str, str)>(), move .Some("java/runfiles:runfiles"), "pkg:bazel/rules_java@8.5.0#java/runfiles:runfiles")?
+    // bazel-019 (required/validate): bazel module with single-segment package
+    check_validate_ok("pkg:bazel/rules_go@0.48.0#go", "pkg:bazel/rules_go@0.48.0#go")?
+    // bazel-020 (required/parse): bazel module with single-segment package
+    check_parse_ok("pkg:bazel/rules_go@0.48.0#go", "bazel", .None, "rules_go", .Some("0.48.0"), Vec.new<(str, str)>(), .Some("go"))?
+    // bazel-021 (required/build): bazel module with single-segment package
+    check_build_ok("bazel", move .None, "rules_go", move .Some("0.48.0"), move Vec.new<(str, str)>(), move .Some("go"), "pkg:bazel/rules_go@0.48.0#go")?
+}
+
+test "purl-spec official: bitbucket-test (7 cases)" {
+    // bitbucket-001 (recommended/validate): bitbucket namespace and name should be lowercased. Roundtrip an input purl to canonical.
+    check_validate_ok("pkg:bitbucket/birKenfeld/pyGments-main@244fd47e07d1014f0aed9c", "pkg:bitbucket/birkenfeld/pygments-main@244fd47e07d1014f0aed9c")?
+    // bitbucket-002 (required/parse): bitbucket namespace and name should be lowercased
+    check_parse_ok("pkg:bitbucket/birKenfeld/pyGments-main@244fd47e07d1014f0aed9c", "bitbucket", .Some("birkenfeld"), "pygments-main", .Some("244fd47e07d1014f0aed9c"), Vec.new<(str, str)>(), .None)?
+    // bitbucket-003 (required/validate): bitbucket namespace and name should be lowercased. Roundtrip a canonical input to canonical output.
+    check_validate_ok("pkg:bitbucket/birkenfeld/pygments-main@244fd47e07d1014f0aed9c", "pkg:bitbucket/birkenfeld/pygments-main@244fd47e07d1014f0aed9c")?
+    // bitbucket-004 (required/build): bitbucket namespace and name should be lowercased
+    check_build_ok("bitbucket", move .Some("birkenfeld"), "pygments-main", move .Some("244fd47e07d1014f0aed9c"), move Vec.new<(str, str)>(), move .None, "pkg:bitbucket/birkenfeld/pygments-main@244fd47e07d1014f0aed9c")?
+    // bitbucket-005 (required/parse): Parse test for PURL type: bitbucket
+    check_parse_ok("pkg:bitbucket/birkenfeld/pygments-main@244fd47e07d1014f0aed9c", "bitbucket", .Some("birkenfeld"), "pygments-main", .Some("244fd47e07d1014f0aed9c"), Vec.new<(str, str)>(), .None)?
+    // bitbucket-006 (required/validate): Roundtrip test for PURL type: bitbucket
+    check_validate_ok("pkg:bitbucket/birkenfeld/pygments-main@244fd47e07d1014f0aed9c", "pkg:bitbucket/birkenfeld/pygments-main@244fd47e07d1014f0aed9c")?
+    // bitbucket-007 (required/build): Build test  for PURL type: bitbucket
+    check_build_ok("bitbucket", move .Some("birkenfeld"), "pygments-main", move .Some("244fd47e07d1014f0aed9c"), move Vec.new<(str, str)>(), move .None, "pkg:bitbucket/birkenfeld/pygments-main@244fd47e07d1014f0aed9c")?
+}
+
+test "purl-spec official: bitnami-test (12 cases)" {
+    // bitnami-001 (required/parse): Parse test for PURL type: bitnami
+    check_parse_ok("pkg:bitnami/wordpress?distro=debian-12", "bitnami", .None, "wordpress", .None, [("distro", "debian-12")], .None)?
+    // bitnami-002 (required/validate): Roundtrip test for PURL type: bitnami
+    check_validate_ok("pkg:bitnami/wordpress?distro=debian-12", "pkg:bitnami/wordpress?distro=debian-12")?
+    // bitnami-003 (required/build): Build test  for PURL type: bitnami
+    check_build_ok("bitnami", move .None, "wordpress", move .None, move [("distro", "debian-12")], move .None, "pkg:bitnami/wordpress?distro=debian-12")?
+    // bitnami-004 (required/parse): Parse test for PURL type: bitnami
+    check_parse_ok("pkg:bitnami/wordpress@6.2.0?distro=debian-12", "bitnami", .None, "wordpress", .Some("6.2.0"), [("distro", "debian-12")], .None)?
+    // bitnami-005 (required/validate): Roundtrip test for PURL type: bitnami
+    check_validate_ok("pkg:bitnami/wordpress@6.2.0?distro=debian-12", "pkg:bitnami/wordpress@6.2.0?distro=debian-12")?
+    // bitnami-006 (required/build): Build test  for PURL type: bitnami
+    check_build_ok("bitnami", move .None, "wordpress", move .Some("6.2.0"), move [("distro", "debian-12")], move .None, "pkg:bitnami/wordpress@6.2.0?distro=debian-12")?
+    // bitnami-007 (required/parse): Parse test for PURL type: bitnami
+    check_parse_ok("pkg:bitnami/wordpress@6.2.0?arch=arm64&distro=debian-12", "bitnami", .None, "wordpress", .Some("6.2.0"), [("arch", "arm64"), ("distro", "debian-12")], .None)?
+    // bitnami-008 (required/validate): Roundtrip test for PURL type: bitnami
+    check_validate_ok("pkg:bitnami/wordpress@6.2.0?arch=arm64&distro=debian-12", "pkg:bitnami/wordpress@6.2.0?arch=arm64&distro=debian-12")?
+    // bitnami-009 (required/build): Build test  for PURL type: bitnami
+    check_build_ok("bitnami", move .None, "wordpress", move .Some("6.2.0"), move [("arch", "arm64"), ("distro", "debian-12")], move .None, "pkg:bitnami/wordpress@6.2.0?arch=arm64&distro=debian-12")?
+    // bitnami-010 (required/parse): Parse test for PURL type: bitnami
+    check_parse_ok("pkg:bitnami/wordpress@6.2.0?arch=arm64&distro=photon-4", "bitnami", .None, "wordpress", .Some("6.2.0"), [("arch", "arm64"), ("distro", "photon-4")], .None)?
+    // bitnami-011 (required/validate): Roundtrip test for PURL type: bitnami
+    check_validate_ok("pkg:bitnami/wordpress@6.2.0?arch=arm64&distro=photon-4", "pkg:bitnami/wordpress@6.2.0?arch=arm64&distro=photon-4")?
+    // bitnami-012 (required/build): Build test  for PURL type: bitnami
+    check_build_ok("bitnami", move .None, "wordpress", move .Some("6.2.0"), move [("arch", "arm64"), ("distro", "photon-4")], move .None, "pkg:bitnami/wordpress@6.2.0?arch=arm64&distro=photon-4")?
+}
+
+test "purl-spec official: brew-test (22 cases)" {
+    // brew-001 (required/parse): Simple Homebrew formula with version
+    check_parse_ok("pkg:brew/sqlite@3.43.2", "brew", .None, "sqlite", .Some("3.43.2"), Vec.new<(str, str)>(), .None)?
+    // brew-002 (required/validate): Simple Homebrew formula with version - roundtrip
+    check_validate_ok("pkg:brew/sqlite@3.43.2", "pkg:brew/sqlite@3.43.2")?
+    // brew-003 (required/build): Simple Homebrew formula with version - build
+    check_build_ok("brew", move .None, "sqlite", move .Some("3.43.2"), move Vec.new<(str, str)>(), move .None, "pkg:brew/sqlite@3.43.2")?
+    // brew-004 (required/parse): Homebrew formula names are not case sensitive
+    check_parse_ok("pkg:brew/SQLite@3.43.2", "brew", .None, "sqlite", .Some("3.43.2"), Vec.new<(str, str)>(), .None)?
+    // brew-005 (recommended/validate): Homebrew formula names are not case sensitive. Roundtrip an input purl to canonical.
+    check_validate_ok("pkg:brew/SQLite@3.43.2", "pkg:brew/sqlite@3.43.2")?
+    // brew-006 (required/parse): Homebrew formula without version (versionless purl)
+    check_parse_ok("pkg:brew/go", "brew", .None, "go", .None, Vec.new<(str, str)>(), .None)?
+    // brew-007 (required/validate): Homebrew formula without version - roundtrip
+    check_validate_ok("pkg:brew/go", "pkg:brew/go")?
+    // brew-008 (required/build): Homebrew formula without version - build
+    check_build_ok("brew", move .None, "go", move .None, move Vec.new<(str, str)>(), move .None, "pkg:brew/go")?
+    // brew-009 (required/parse): Versioned formula with @ in name (postgresql@12) - @ must be percent-encoded
+    check_parse_ok("pkg:brew/postgresql%4012@12.17", "brew", .None, "postgresql@12", .Some("12.17"), Vec.new<(str, str)>(), .None)?
+    // brew-010 (required/validate): Versioned formula with @ in name - roundtrip
+    check_validate_ok("pkg:brew/postgresql%4012@12.17", "pkg:brew/postgresql%4012@12.17")?
+    // brew-011 (required/build): Versioned formula with @ in name - build
+    check_build_ok("brew", move .None, "postgresql@12", move .Some("12.17"), move Vec.new<(str, str)>(), move .None, "pkg:brew/postgresql%4012@12.17")?
+    // brew-012 (required/parse): Homebrew formula with namespace (tap) - parse
+    check_parse_ok("pkg:brew/homebrew/core/sqlite@3.43.2", "brew", .Some("homebrew/core"), "sqlite", .Some("3.43.2"), Vec.new<(str, str)>(), .None)?
+    // brew-013 (required/validate): Homebrew formula with namespace (tap) - roundtrip
+    check_validate_ok("pkg:brew/homebrew/core/sqlite@3.43.2", "pkg:brew/homebrew/core/sqlite@3.43.2")?
+    // brew-014 (required/build): Homebrew formula with namespace (tap) - build
+    check_build_ok("brew", move .Some("homebrew/core"), "sqlite", move .Some("3.43.2"), move Vec.new<(str, str)>(), move .None, "pkg:brew/homebrew/core/sqlite@3.43.2")?
+    // brew-015 (required/parse): Homebrew tap namespaces are not case sensitive
+    check_parse_ok("pkg:brew/Homebrew/Core/sqlite@3.43.2", "brew", .Some("homebrew/core"), "sqlite", .Some("3.43.2"), Vec.new<(str, str)>(), .None)?
+    // brew-016 (recommended/validate): Homebrew tap namespaces are not case sensitive. Roundtrip an input purl to canonical.
+    check_validate_ok("pkg:brew/Homebrew/Core/sqlite@3.43.2", "pkg:brew/homebrew/core/sqlite@3.43.2")?
+    // brew-017 (required/parse): Homebrew formula with third-party tap and repository_url - parse
+    check_parse_ok("pkg:brew/some-org/some-tap/some-app@1.2.3?repository_url=https:%2F%2Fgithub.com%2Fsome-org%2Fhomebrew-some-tap.git", "brew", .Some("some-org/some-tap"), "some-app", .Some("1.2.3"), [("repository_url", "https://github.com/some-org/homebrew-some-tap.git")], .None)?
+    // brew-018 (required/validate): Homebrew formula with third-party tap and repository_url - roundtrip
+    check_validate_ok("pkg:brew/some-org/some-tap/some-app@1.2.3?repository_url=https:%2F%2Fgithub.com%2Fsome-org%2Fhomebrew-some-tap.git", "pkg:brew/some-org/some-tap/some-app@1.2.3?repository_url=https:%2F%2Fgithub.com%2Fsome-org%2Fhomebrew-some-tap.git")?
+    // brew-019 (required/build): Homebrew formula with third-party tap and repository_url - build
+    check_build_ok("brew", move .Some("some-org/some-tap"), "some-app", move .Some("1.2.3"), move [("repository_url", "https://github.com/some-org/homebrew-some-tap.git")], move .None, "pkg:brew/some-org/some-tap/some-app@1.2.3?repository_url=https:%2F%2Fgithub.com%2Fsome-org%2Fhomebrew-some-tap.git")?
+    // brew-020 (recommended/validate): Versioned formula with unencoded @ should parse (advanced)
+    check_validate_ok("pkg:brew/node@20@20.10.0", "pkg:brew/node%4020@20.10.0")?
+    // brew-021 (required/parse): Homebrew cask example
+    check_parse_ok("pkg:brew/homebrew/cask/firefox@120.0", "brew", .Some("homebrew/cask"), "firefox", .Some("120.0"), Vec.new<(str, str)>(), .None)?
+    // brew-022 (required/validate): Homebrew cask example - roundtrip
+    check_validate_ok("pkg:brew/homebrew/cask/firefox@120.0", "pkg:brew/homebrew/cask/firefox@120.0")?
+}
+
+test "purl-spec official: cargo-test (9 cases)" {
+    // cargo-001 (required/parse): Parse test for PURL type: cargo
+    check_parse_ok("pkg:cargo/rand@0.7.2", "cargo", .None, "rand", .Some("0.7.2"), Vec.new<(str, str)>(), .None)?
+    // cargo-002 (required/validate): Roundtrip test for PURL type: cargo
+    check_validate_ok("pkg:cargo/rand@0.7.2", "pkg:cargo/rand@0.7.2")?
+    // cargo-003 (required/build): Build test  for PURL type: cargo
+    check_build_ok("cargo", move .None, "rand", move .Some("0.7.2"), move Vec.new<(str, str)>(), move .None, "pkg:cargo/rand@0.7.2")?
+    // cargo-004 (required/parse): Parse test for PURL type: cargo
+    check_parse_ok("pkg:cargo/clap@2.33.0", "cargo", .None, "clap", .Some("2.33.0"), Vec.new<(str, str)>(), .None)?
+    // cargo-005 (required/validate): Roundtrip test for PURL type: cargo
+    check_validate_ok("pkg:cargo/clap@2.33.0", "pkg:cargo/clap@2.33.0")?
+    // cargo-006 (required/build): Build test  for PURL type: cargo
+    check_build_ok("cargo", move .None, "clap", move .Some("2.33.0"), move Vec.new<(str, str)>(), move .None, "pkg:cargo/clap@2.33.0")?
+    // cargo-007 (required/parse): Parse test for PURL type: cargo
+    check_parse_ok("pkg:cargo/structopt@0.3.11", "cargo", .None, "structopt", .Some("0.3.11"), Vec.new<(str, str)>(), .None)?
+    // cargo-008 (required/validate): Roundtrip test for PURL type: cargo
+    check_validate_ok("pkg:cargo/structopt@0.3.11", "pkg:cargo/structopt@0.3.11")?
+    // cargo-009 (required/build): Build test  for PURL type: cargo
+    check_build_ok("cargo", move .None, "structopt", move .Some("0.3.11"), move Vec.new<(str, str)>(), move .None, "pkg:cargo/structopt@0.3.11")?
+}
+
+test "purl-spec official: chrome-extension-test (7 cases)" {
+    // chrome-extension-001 (required/validate): valid chrome purl (version: full)
+    check_validate_ok("pkg:chrome-extension/dncgedbnidfkppmdgfgidcepclnokpkb@6.0.2.3611", "pkg:chrome-extension/dncgedbnidfkppmdgfgidcepclnokpkb@6.0.2.3611")?
+    // chrome-extension-002 (required/validate): valid chrome purl (version: short)
+    check_validate_ok("pkg:chrome-extension/kanfjhdeebkfgkbmnfknhejpadhlmiab@0.6", "pkg:chrome-extension/kanfjhdeebkfgkbmnfknhejpadhlmiab@0.6")?
+    // chrome-extension-003 (required/validate): valid chrome purl (version: missing)
+    check_validate_ok("pkg:chrome-extension/dlpngalgnefjeiefhmpklpfiohadpglk", "pkg:chrome-extension/dlpngalgnefjeiefhmpklpfiohadpglk")?
+    // chrome-extension-004 (required/parse): invalid chrome purl (name: invalid characters)
+    check_parse_fail("pkg:chrome-extension/44444algnefjeiefhmpklpfiohadpglk")
+    // chrome-extension-005 (required/parse): invalid chrome purl (name: wrong length)
+    check_parse_fail("pkg:chrome-extension/dogs")
+    // chrome-extension-006 (required/parse): invalid chrome purl (version: too many segments)
+    check_parse_fail("pkg:chrome-extension/dlpngalgnefjeiefhmpklpfiohadpglk@1.2.3.4.5")
+    // chrome-extension-007 (required/parse): invalid chrome purl (version: invalid characters)
+    check_parse_fail("pkg:chrome-extension/dlpngalgnefjeiefhmpklpfiohadpglk@1.2.3-beta")
+}
+
+test "purl-spec official: cocoapods-test (12 cases)" {
+    // cocoapods-001 (required/parse): Parse test for PURL type: cocoapods
+    check_parse_ok("pkg:cocoapods/AFNetworking@4.0.1", "cocoapods", .None, "AFNetworking", .Some("4.0.1"), Vec.new<(str, str)>(), .None)?
+    // cocoapods-002 (required/validate): Roundtrip test for PURL type: cocoapods
+    check_validate_ok("pkg:cocoapods/AFNetworking@4.0.1", "pkg:cocoapods/AFNetworking@4.0.1")?
+    // cocoapods-003 (required/build): Build test  for PURL type: cocoapods
+    check_build_ok("cocoapods", move .None, "AFNetworking", move .Some("4.0.1"), move Vec.new<(str, str)>(), move .None, "pkg:cocoapods/AFNetworking@4.0.1")?
+    // cocoapods-004 (required/parse): Parse test for PURL type: cocoapods
+    check_parse_ok("pkg:cocoapods/MapsIndoors@3.24.0", "cocoapods", .None, "MapsIndoors", .Some("3.24.0"), Vec.new<(str, str)>(), .None)?
+    // cocoapods-005 (required/validate): Roundtrip test for PURL type: cocoapods
+    check_validate_ok("pkg:cocoapods/MapsIndoors@3.24.0", "pkg:cocoapods/MapsIndoors@3.24.0")?
+    // cocoapods-006 (required/build): Build test  for PURL type: cocoapods
+    check_build_ok("cocoapods", move .None, "MapsIndoors", move .Some("3.24.0"), move Vec.new<(str, str)>(), move .None, "pkg:cocoapods/MapsIndoors@3.24.0")?
+    // cocoapods-007 (required/parse): Parse test for PURL type: cocoapods
+    check_parse_ok("pkg:cocoapods/ShareKit@2.0#Twitter", "cocoapods", .None, "ShareKit", .Some("2.0"), Vec.new<(str, str)>(), .Some("Twitter"))?
+    // cocoapods-008 (required/validate): Roundtrip test for PURL type: cocoapods
+    check_validate_ok("pkg:cocoapods/ShareKit@2.0#Twitter", "pkg:cocoapods/ShareKit@2.0#Twitter")?
+    // cocoapods-009 (required/build): Build test  for PURL type: cocoapods
+    check_build_ok("cocoapods", move .None, "ShareKit", move .Some("2.0"), move Vec.new<(str, str)>(), move .Some("Twitter"), "pkg:cocoapods/ShareKit@2.0#Twitter")?
+    // cocoapods-010 (required/parse): Parse test for PURL type: cocoapods
+    check_parse_ok("pkg:cocoapods/GoogleUtilities@7.5.2#NSData+zlib", "cocoapods", .None, "GoogleUtilities", .Some("7.5.2"), Vec.new<(str, str)>(), .Some("NSData+zlib"))?
+    // cocoapods-011 (recommended/validate): Roundtrip test for PURL type: cocoapods
+    check_validate_ok("pkg:cocoapods/GoogleUtilities@7.5.2#NSData+zlib", "pkg:cocoapods/GoogleUtilities@7.5.2#NSData%2Bzlib")?
+    // cocoapods-012 (required/build): Build test  for PURL type: cocoapods
+    check_build_ok("cocoapods", move .None, "GoogleUtilities", move .Some("7.5.2"), move Vec.new<(str, str)>(), move .Some("NSData+zlib"), "pkg:cocoapods/GoogleUtilities@7.5.2#NSData%2Bzlib")?
+}
+
+test "purl-spec official: composer-test (9 cases)" {
+    // composer-001 (required/validate): valid packagist purl
+    check_validate_ok("pkg:composer/guzzlehttp/promises@2.0.2", "pkg:composer/guzzlehttp/promises@2.0.2")?
+    // composer-002 (required/parse): valid packagist purl
+    check_parse_ok("pkg:composer/guzzlehttp/promises@2.0.2", "composer", .Some("guzzlehttp"), "promises", .Some("2.0.2"), Vec.new<(str, str)>(), .None)?
+    // composer-003 (recommended/validate): composer names are not case sensitive. Roundtrip an input purl to canonical.
+    check_validate_ok("pkg:composer/Laravel/Laravel@5.5.0", "pkg:composer/laravel/laravel@5.5.0")?
+    // composer-004 (required/parse): composer names are not case sensitive
+    check_parse_ok("pkg:composer/Laravel/Laravel@5.5.0", "composer", .Some("laravel"), "laravel", .Some("5.5.0"), Vec.new<(str, str)>(), .None)?
+    // composer-005 (required/validate): composer names are not case sensitive. Roundtrip a canonical input to canonical output.
+    check_validate_ok("pkg:composer/laravel/laravel@5.5.0", "pkg:composer/laravel/laravel@5.5.0")?
+    // composer-006 (required/build): composer names are not case sensitive
+    check_build_ok("composer", move .Some("laravel"), "laravel", move .Some("5.5.0"), move Vec.new<(str, str)>(), move .None, "pkg:composer/laravel/laravel@5.5.0")?
+    // composer-007 (required/parse): Parse test for PURL type: composer
+    check_parse_ok("pkg:composer/laravel/laravel@5.5.0", "composer", .Some("laravel"), "laravel", .Some("5.5.0"), Vec.new<(str, str)>(), .None)?
+    // composer-008 (required/validate): Roundtrip test for PURL type: composer
+    check_validate_ok("pkg:composer/laravel/laravel@5.5.0", "pkg:composer/laravel/laravel@5.5.0")?
+    // composer-009 (required/build): Build test  for PURL type: composer
+    check_build_ok("composer", move .Some("laravel"), "laravel", move .Some("5.5.0"), move Vec.new<(str, str)>(), move .None, "pkg:composer/laravel/laravel@5.5.0")?
+}
+
+test "purl-spec official: conan-test (17 cases)" {
+    // conan-001 (recommended/validate): valid conan purl. Roundtrip an input purl to canonical.
+    check_validate_ok("pkg:conan/cctz@2.3", "pkg:conan/cctz@2.3")?
+    // conan-002 (required/parse): valid conan purl
+    check_parse_ok("pkg:conan/cctz@2.3", "conan", .None, "cctz", .Some("2.3"), Vec.new<(str, str)>(), .None)?
+    // conan-003 (required/validate): valid conan purl. Roundtrip a canonical input to canonical output.
+    check_validate_ok("pkg:conan/cctz@2.3", "pkg:conan/cctz@2.3")?
+    // conan-004 (required/build): valid conan purl
+    check_build_ok("conan", move .None, "cctz", move .Some("2.3"), move Vec.new<(str, str)>(), move .None, "pkg:conan/cctz@2.3")?
+    // conan-005 (recommended/validate): valid conan purl with namespace and qualifier channel. Roundtrip an input purl to canonical.
+    check_validate_ok("pkg:conan/bincrafters/cctz@2.3?channel=stable", "pkg:conan/bincrafters/cctz@2.3?channel=stable")?
+    // conan-006 (required/parse): valid conan purl with namespace and qualifier channel
+    check_parse_ok("pkg:conan/bincrafters/cctz@2.3?channel=stable", "conan", .Some("bincrafters"), "cctz", .Some("2.3"), [("channel", "stable")], .None)?
+    // conan-007 (required/validate): valid conan purl with namespace and qualifier channel. Roundtrip a canonical input to canonical output.
+    check_validate_ok("pkg:conan/bincrafters/cctz@2.3?channel=stable", "pkg:conan/bincrafters/cctz@2.3?channel=stable")?
+    // conan-008 (required/build): valid conan purl with namespace and qualifier channel
+    check_build_ok("conan", move .Some("bincrafters"), "cctz", move .Some("2.3"), move [("channel", "stable")], move .None, "pkg:conan/bincrafters/cctz@2.3?channel=stable")?
+    // conan-009 (required/parse): Parse test for PURL type: conan
+    check_parse_ok("pkg:conan/openssl@3.0.3", "conan", .None, "openssl", .Some("3.0.3"), Vec.new<(str, str)>(), .None)?
+    // conan-010 (required/validate): Roundtrip test for PURL type: conan
+    check_validate_ok("pkg:conan/openssl@3.0.3", "pkg:conan/openssl@3.0.3")?
+    // conan-011 (required/build): Build test  for PURL type: conan
+    check_build_ok("conan", move .None, "openssl", move .Some("3.0.3"), move Vec.new<(str, str)>(), move .None, "pkg:conan/openssl@3.0.3")?
+    // conan-012 (required/parse): Parse test for PURL type: conan
+    check_parse_ok("pkg:conan/openssl.org/openssl@3.0.3?user=bincrafters&channel=stable", "conan", .Some("openssl.org"), "openssl", .Some("3.0.3"), [("channel", "stable"), ("user", "bincrafters")], .None)?
+    // conan-013 (required/validate): Roundtrip test for PURL type: conan
+    check_validate_ok("pkg:conan/openssl.org/openssl@3.0.3?user=bincrafters&channel=stable", "pkg:conan/openssl.org/openssl@3.0.3?channel=stable&user=bincrafters")?
+    // conan-014 (required/build): Build test  for PURL type: conan
+    check_build_ok("conan", move .Some("openssl.org"), "openssl", move .Some("3.0.3"), move [("channel", "stable"), ("user", "bincrafters")], move .None, "pkg:conan/openssl.org/openssl@3.0.3?channel=stable&user=bincrafters")?
+    // conan-015 (required/parse): Parse test for PURL type: conan
+    check_parse_ok("pkg:conan/openssl.org/openssl@3.0.3?arch=x86_64&build_type=Debug&compiler=Visual%20Studio&compiler.runtime=MDd&compiler.version=16&os=Windows&shared=True&rrev=93a82349c31917d2d674d22065c7a9ef9f380c8e&prev=b429db8a0e324114c25ec387bfd8281f330d7c5c", "conan", .Some("openssl.org"), "openssl", .Some("3.0.3"), [("arch", "x86_64"), ("build_type", "Debug"), ("compiler", "Visual Studio"), ("compiler.runtime", "MDd"), ("compiler.version", "16"), ("os", "Windows"), ("prev", "b429db8a0e324114c25ec387bfd8281f330d7c5c"), ("rrev", "93a82349c31917d2d674d22065c7a9ef9f380c8e"), ("shared", "True")], .None)?
+    // conan-016 (required/validate): Roundtrip test for PURL type: conan
+    check_validate_ok("pkg:conan/openssl.org/openssl@3.0.3?arch=x86_64&build_type=Debug&compiler=Visual%20Studio&compiler.runtime=MDd&compiler.version=16&os=Windows&shared=True&rrev=93a82349c31917d2d674d22065c7a9ef9f380c8e&prev=b429db8a0e324114c25ec387bfd8281f330d7c5c", "pkg:conan/openssl.org/openssl@3.0.3?arch=x86_64&build_type=Debug&compiler=Visual%20Studio&compiler.runtime=MDd&compiler.version=16&os=Windows&prev=b429db8a0e324114c25ec387bfd8281f330d7c5c&rrev=93a82349c31917d2d674d22065c7a9ef9f380c8e&shared=True")?
+    // conan-017 (required/build): Build test  for PURL type: conan
+    check_build_ok("conan", move .Some("openssl.org"), "openssl", move .Some("3.0.3"), move [("arch", "x86_64"), ("build_type", "Debug"), ("compiler", "Visual Studio"), ("compiler.runtime", "MDd"), ("compiler.version", "16"), ("os", "Windows"), ("prev", "b429db8a0e324114c25ec387bfd8281f330d7c5c"), ("rrev", "93a82349c31917d2d674d22065c7a9ef9f380c8e"), ("shared", "True")], move .None, "pkg:conan/openssl.org/openssl@3.0.3?arch=x86_64&build_type=Debug&compiler=Visual%20Studio&compiler.runtime=MDd&compiler.version=16&os=Windows&prev=b429db8a0e324114c25ec387bfd8281f330d7c5c&rrev=93a82349c31917d2d674d22065c7a9ef9f380c8e&shared=True")?
+}
+
+test "purl-spec official: conda-test (7 cases)" {
+    // conda-001 (recommended/validate): valid conda purl with qualifiers. Roundtrip an input purl to canonical.
+    check_validate_ok("pkg:conda/absl-py@0.4.1?build=py36h06a4308_0&channel=main&subdir=linux-64&type=tar.bz2", "pkg:conda/absl-py@0.4.1?build=py36h06a4308_0&channel=main&subdir=linux-64&type=tar.bz2")?
+    // conda-002 (required/parse): valid conda purl with qualifiers
+    check_parse_ok("pkg:conda/absl-py@0.4.1?build=py36h06a4308_0&channel=main&subdir=linux-64&type=tar.bz2", "conda", .None, "absl-py", .Some("0.4.1"), [("build", "py36h06a4308_0"), ("channel", "main"), ("subdir", "linux-64"), ("type", "tar.bz2")], .None)?
+    // conda-003 (required/validate): valid conda purl with qualifiers. Roundtrip a canonical input to canonical output.
+    check_validate_ok("pkg:conda/absl-py@0.4.1?build=py36h06a4308_0&channel=main&subdir=linux-64&type=tar.bz2", "pkg:conda/absl-py@0.4.1?build=py36h06a4308_0&channel=main&subdir=linux-64&type=tar.bz2")?
+    // conda-004 (required/build): valid conda purl with qualifiers
+    check_build_ok("conda", move .None, "absl-py", move .Some("0.4.1"), move [("build", "py36h06a4308_0"), ("channel", "main"), ("subdir", "linux-64"), ("type", "tar.bz2")], move .None, "pkg:conda/absl-py@0.4.1?build=py36h06a4308_0&channel=main&subdir=linux-64&type=tar.bz2")?
+    // conda-005 (required/parse): Parse test for PURL type: conda
+    check_parse_ok("pkg:conda/absl-py@0.4.1?build=py36h06a4308_0&channel=main&subdir=linux-64&type=tar.bz2", "conda", .None, "absl-py", .Some("0.4.1"), [("build", "py36h06a4308_0"), ("channel", "main"), ("subdir", "linux-64"), ("type", "tar.bz2")], .None)?
+    // conda-006 (required/validate): Roundtrip test for PURL type: conda
+    check_validate_ok("pkg:conda/absl-py@0.4.1?build=py36h06a4308_0&channel=main&subdir=linux-64&type=tar.bz2", "pkg:conda/absl-py@0.4.1?build=py36h06a4308_0&channel=main&subdir=linux-64&type=tar.bz2")?
+    // conda-007 (required/build): Build test  for PURL type: conda
+    check_build_ok("conda", move .None, "absl-py", move .Some("0.4.1"), move [("build", "py36h06a4308_0"), ("channel", "main"), ("subdir", "linux-64"), ("type", "tar.bz2")], move .None, "pkg:conda/absl-py@0.4.1?build=py36h06a4308_0&channel=main&subdir=linux-64&type=tar.bz2")?
+}
+
+test "purl-spec official: cpan-test (35 cases)" {
+    // cpan-001 (recommended/validate): CPAN distribution name are case sensitive. Roundtrip an input purl to canonical.
+    check_validate_ok("pkg:cpan/DROLSKY/DateTime@1.55", "pkg:cpan/DROLSKY/DateTime@1.55")?
+    // cpan-002 (required/parse): CPAN distribution name are case sensitive
+    check_parse_ok("pkg:cpan/DROLSKY/DateTime@1.55", "cpan", .Some("DROLSKY"), "DateTime", .Some("1.55"), Vec.new<(str, str)>(), .None)?
+    // cpan-003 (required/validate): CPAN distribution name are case sensitive. Roundtrip a canonical input to canonical output.
+    check_validate_ok("pkg:cpan/DROLSKY/DateTime@1.55", "pkg:cpan/DROLSKY/DateTime@1.55")?
+    // cpan-004 (required/build): CPAN distribution name are case sensitive
+    check_build_ok("cpan", move .Some("DROLSKY"), "DateTime", move .Some("1.55"), move Vec.new<(str, str)>(), move .None, "pkg:cpan/DROLSKY/DateTime@1.55")?
+    // cpan-005 (required/parse): CPAN with just the module name and version
+    check_parse_fail("pkg:cpan/LWP::UserAgent@6.7.6")
+    // cpan-006 (required/parse): CPAN distribution name as module name
+    check_parse_fail("pkg:cpan/GDT/URI::PackageURL")
+    // cpan-007 (required/build): CPAN distribution name like module name
+    check_build_fail("cpan", move .Some("GDT"), "URI::PackageURL", move .None, move Vec.new<(str, str)>(), move .None)
+    // cpan-008 (required/validate): Roundtrip test for <class 'type'> PURL
+    check_validate_ok("pkg:cpan/DROLSKY/DateTime@1.55", "pkg:cpan/DROLSKY/DateTime@1.55")?
+    // cpan-009 (required/build): Build test for <class 'type'> PURL
+    check_build_ok("cpan", move .Some("DROLSKY"), "DateTime", move .Some("1.55"), move Vec.new<(str, str)>(), move .None, "pkg:cpan/DROLSKY/DateTime@1.55")?
+    // cpan-010 (required/parse): Parse test for <class 'type'> PURL
+    check_parse_ok("pkg:cpan/GDT/URI-PackageURL", "cpan", .Some("GDT"), "URI-PackageURL", .None, Vec.new<(str, str)>(), .None)?
+    // cpan-011 (required/validate): Roundtrip test for <class 'type'> PURL
+    check_validate_ok("pkg:cpan/GDT/URI-PackageURL", "pkg:cpan/GDT/URI-PackageURL")?
+    // cpan-012 (required/build): Build test for <class 'type'> PURL
+    check_build_ok("cpan", move .Some("GDT"), "URI-PackageURL", move .None, move Vec.new<(str, str)>(), move .None, "pkg:cpan/GDT/URI-PackageURL")?
+    // cpan-013 (required/parse): Parse test for <class 'type'> PURL
+    check_parse_ok("pkg:cpan/OALDERS/libwww-perl@6.76", "cpan", .Some("OALDERS"), "libwww-perl", .Some("6.76"), Vec.new<(str, str)>(), .None)?
+    // cpan-014 (required/validate): Roundtrip test for <class 'type'> PURL
+    check_validate_ok("pkg:cpan/OALDERS/libwww-perl@6.76", "pkg:cpan/OALDERS/libwww-perl@6.76")?
+    // cpan-015 (required/build): Build test for <class 'type'> PURL
+    check_build_ok("cpan", move .Some("OALDERS"), "libwww-perl", move .Some("6.76"), move Vec.new<(str, str)>(), move .None, "pkg:cpan/OALDERS/libwww-perl@6.76")?
+    // cpan-016 (required/validate): Roundtrip test for <class 'type'> PURL
+    check_validate_ok("pkg:cpan/DROLSKY/DateTime@1.55?repository_url=backpan.perl.org", "pkg:cpan/DROLSKY/DateTime@1.55?repository_url=backpan.perl.org")?
+    // cpan-017 (required/parse): Parse test for <class 'type'> PURL
+    check_parse_ok("pkg:cpan/DROLSKY/DateTime@1.55?repository_url=backpan.perl.org", "cpan", .Some("DROLSKY"), "DateTime", .Some("1.55"), [("repository_url", "backpan.perl.org")], .None)?
+    // cpan-018 (required/build): Build test for <class 'type'> PURL
+    check_build_ok("cpan", move .Some("DROLSKY"), "DateTime", move .Some("1.55"), move [("repository_url", "backpan.perl.org")], move .None, "pkg:cpan/DROLSKY/DateTime@1.55?repository_url=backpan.perl.org")?
+    // cpan-019 (recommended/validate): CPAN distribution name are case sensitive. Roundtrip an input purl to canonical.
+    check_validate_ok("pkg:cpan/DateTime@1.55?author=DROLSKY", "pkg:cpan/DateTime@1.55?author=DROLSKY")?
+    // cpan-020 (required/parse): CPAN distribution name are case sensitive
+    check_parse_ok("pkg:cpan/DateTime@1.55?author=DROLSKY", "cpan", .None, "DateTime", .Some("1.55"), [("author", "DROLSKY")], .None)?
+    // cpan-021 (required/validate): CPAN distribution name are case sensitive. Roundtrip a canonical input to canonical output.
+    check_validate_ok("pkg:cpan/DateTime@1.55", "pkg:cpan/DateTime@1.55")?
+    // cpan-022 (required/build): CPAN distribution name are case sensitive
+    check_build_ok("cpan", move .None, "DateTime", move .Some("1.55"), move Vec.new<(str, str)>(), move .None, "pkg:cpan/DateTime@1.55")?
+    // cpan-023 (required/parse): CPAN distribution name as module name
+    check_parse_fail("pkg:cpan/URI::PackageURL")
+    // cpan-024 (required/build): CPAN distribution name like module name
+    check_build_fail("cpan", move .None, "URI::PackageURL", move .None, move Vec.new<(str, str)>(), move .None)
+    // cpan-025 (required/validate): Roundtrip test for PURL type: cpan
+    check_validate_ok("pkg:cpan/DROLSKY/DateTime@1.55", "pkg:cpan/DROLSKY/DateTime@1.55")?
+    // cpan-026 (required/build): Build test for PURL type: cpan
+    check_build_ok("cpan", move .Some("DROLSKY"), "DateTime", move .Some("1.55"), move Vec.new<(str, str)>(), move .None, "pkg:cpan/DROLSKY/DateTime@1.55")?
+    // cpan-027 (required/parse): Parse test for PURL type: cpan
+    check_parse_ok("pkg:cpan/URI-PackageURL", "cpan", .None, "URI-PackageURL", .None, Vec.new<(str, str)>(), .None)?
+    // cpan-028 (required/validate): Roundtrip test for PURL type: cpan
+    check_validate_ok("pkg:cpan/URI-PackageURL", "pkg:cpan/URI-PackageURL")?
+    // cpan-029 (required/build): Build test for PURL type: cpan
+    check_build_ok("cpan", move .None, "URI-PackageURL", move .None, move Vec.new<(str, str)>(), move .None, "pkg:cpan/URI-PackageURL")?
+    // cpan-030 (required/parse): Parse test for PURL type: cpan
+    check_parse_ok("pkg:cpan/libwww-perl@6.76?author=OALDERS", "cpan", .None, "libwww-perl", .Some("6.76"), [("author", "OALDERS")], .None)?
+    // cpan-031 (required/validate): Roundtrip test for PURL type: cpan
+    check_validate_ok("pkg:cpan/libwww-perl@6.76?author=OALDERS", "pkg:cpan/libwww-perl@6.76?author=OALDERS")?
+    // cpan-032 (required/build): Build test for PURL type: cpan
+    check_build_ok("cpan", move .None, "libwww-perl", move .Some("6.76"), move [("author", "OALDERS")], move .None, "pkg:cpan/libwww-perl@6.76?author=OALDERS")?
+    // cpan-033 (required/validate): Roundtrip test for PURL type: cpan
+    check_validate_ok("pkg:cpan/DateTime@1.55?author=DROLSKY&repository_url=backpan.perl.org", "pkg:cpan/DateTime@1.55?author=DROLSKY&repository_url=backpan.perl.org")?
+    // cpan-034 (required/parse): Parse test for PURL type: cpan
+    check_parse_ok("pkg:cpan/DateTime@1.55?author=DROLSKY&repository_url=backpan.perl.org", "cpan", .None, "DateTime", .Some("1.55"), [("author", "DROLSKY"), ("repository_url", "backpan.perl.org")], .None)?
+    // cpan-035 (required/build): Build test for PURL type: cpan
+    check_build_ok("cpan", move .None, "DateTime", move .Some("1.55"), move [("author", "DROLSKY"), ("repository_url", "backpan.perl.org")], move .None, "pkg:cpan/DateTime@1.55?author=DROLSKY&repository_url=backpan.perl.org")?
+}
+
+test "purl-spec official: cran-test (16 cases)" {
+    // cran-001 (recommended/validate): valid cran purl. Roundtrip an input purl to canonical.
+    check_validate_ok("pkg:cran/A3@0.9.1", "pkg:cran/A3@0.9.1")?
+    // cran-002 (required/parse): valid cran purl
+    check_parse_ok("pkg:cran/A3@0.9.1", "cran", .None, "A3", .Some("0.9.1"), Vec.new<(str, str)>(), .None)?
+    // cran-003 (required/validate): valid cran purl. Roundtrip a canonical input to canonical output.
+    check_validate_ok("pkg:cran/A3@0.9.1", "pkg:cran/A3@0.9.1")?
+    // cran-004 (required/build): valid cran purl
+    check_build_ok("cran", move .None, "A3", move .Some("0.9.1"), move Vec.new<(str, str)>(), move .None, "pkg:cran/A3@0.9.1")?
+    // cran-005 (required/parse): invalid cran purl without name
+    check_parse_fail("pkg:cran/@0.9.1")
+    // cran-006 (required/parse): invalid cran purl without name
+    check_parse_fail("pkg:cran/@0.9.1")
+    // cran-007 (required/build): invalid cran purl without name
+    check_build_fail("cran", move .None, "", move .Some("0.9.1"), move Vec.new<(str, str)>(), move .None)
+    // cran-008 (required/parse): Parse test for PURL type: cran
+    check_parse_ok("pkg:cran/A3@1.0.0", "cran", .None, "A3", .Some("1.0.0"), Vec.new<(str, str)>(), .None)?
+    // cran-009 (required/validate): Roundtrip test for PURL type: cran
+    check_validate_ok("pkg:cran/A3@1.0.0", "pkg:cran/A3@1.0.0")?
+    // cran-010 (required/build): Build test  for PURL type: cran
+    check_build_ok("cran", move .None, "A3", move .Some("1.0.0"), move Vec.new<(str, str)>(), move .None, "pkg:cran/A3@1.0.0")?
+    // cran-011 (required/parse): Parse test for PURL type: cran
+    check_parse_ok("pkg:cran/rJava@1.0-4", "cran", .None, "rJava", .Some("1.0-4"), Vec.new<(str, str)>(), .None)?
+    // cran-012 (required/validate): Roundtrip test for PURL type: cran
+    check_validate_ok("pkg:cran/rJava@1.0-4", "pkg:cran/rJava@1.0-4")?
+    // cran-013 (required/build): Build test  for PURL type: cran
+    check_build_ok("cran", move .None, "rJava", move .Some("1.0-4"), move Vec.new<(str, str)>(), move .None, "pkg:cran/rJava@1.0-4")?
+    // cran-014 (required/parse): Parse test for PURL type: cran
+    check_parse_ok("pkg:cran/caret@6.0-88", "cran", .None, "caret", .Some("6.0-88"), Vec.new<(str, str)>(), .None)?
+    // cran-015 (required/validate): Roundtrip test for PURL type: cran
+    check_validate_ok("pkg:cran/caret@6.0-88", "pkg:cran/caret@6.0-88")?
+    // cran-016 (required/build): Build test  for PURL type: cran
+    check_build_ok("cran", move .None, "caret", move .Some("6.0-88"), move Vec.new<(str, str)>(), move .None, "pkg:cran/caret@6.0-88")?
+}
+
+test "purl-spec official: deb-test (19 cases)" {
+    // deb-001 (recommended/validate): debian can use qualifiers. Roundtrip an input purl to canonical.
+    check_validate_ok("pkg:deb/debian/curl@7.50.3-1?arch=i386&distro=jessie", "pkg:deb/debian/curl@7.50.3-1?arch=i386&distro=jessie")?
+    // deb-002 (required/parse): debian can use qualifiers
+    check_parse_ok("pkg:deb/debian/curl@7.50.3-1?arch=i386&distro=jessie", "deb", .Some("debian"), "curl", .Some("7.50.3-1"), [("arch", "i386"), ("distro", "jessie")], .None)?
+    // deb-003 (required/validate): debian can use qualifiers. Roundtrip a canonical input to canonical output.
+    check_validate_ok("pkg:deb/debian/curl@7.50.3-1?arch=i386&distro=jessie", "pkg:deb/debian/curl@7.50.3-1?arch=i386&distro=jessie")?
+    // deb-004 (required/build): debian can use qualifiers
+    check_build_ok("deb", move .Some("debian"), "curl", move .Some("7.50.3-1"), move [("arch", "i386"), ("distro", "jessie")], move .None, "pkg:deb/debian/curl@7.50.3-1?arch=i386&distro=jessie")?
+    // deb-005 (required/parse): Parse test for PURL type: deb
+    check_parse_ok("pkg:deb/debian/curl@7.50.3-1?arch=i386&distro=jessie", "deb", .Some("debian"), "curl", .Some("7.50.3-1"), [("arch", "i386"), ("distro", "jessie")], .None)?
+    // deb-006 (required/validate): Roundtrip test for PURL type: deb
+    check_validate_ok("pkg:deb/debian/curl@7.50.3-1?arch=i386&distro=jessie", "pkg:deb/debian/curl@7.50.3-1?arch=i386&distro=jessie")?
+    // deb-007 (required/build): Build test  for PURL type: deb
+    check_build_ok("deb", move .Some("debian"), "curl", move .Some("7.50.3-1"), move [("arch", "i386"), ("distro", "jessie")], move .None, "pkg:deb/debian/curl@7.50.3-1?arch=i386&distro=jessie")?
+    // deb-008 (required/parse): Parse test for PURL type: deb
+    check_parse_ok("pkg:deb/debian/dpkg@1.19.0.4?arch=amd64&distro=stretch", "deb", .Some("debian"), "dpkg", .Some("1.19.0.4"), [("arch", "amd64"), ("distro", "stretch")], .None)?
+    // deb-009 (required/validate): Roundtrip test for PURL type: deb
+    check_validate_ok("pkg:deb/debian/dpkg@1.19.0.4?arch=amd64&distro=stretch", "pkg:deb/debian/dpkg@1.19.0.4?arch=amd64&distro=stretch")?
+    // deb-010 (required/build): Build test  for PURL type: deb
+    check_build_ok("deb", move .Some("debian"), "dpkg", move .Some("1.19.0.4"), move [("arch", "amd64"), ("distro", "stretch")], move .None, "pkg:deb/debian/dpkg@1.19.0.4?arch=amd64&distro=stretch")?
+    // deb-011 (required/parse): Parse test for PURL type: deb
+    check_parse_ok("pkg:deb/ubuntu/dpkg@1.19.0.4?arch=amd64", "deb", .Some("ubuntu"), "dpkg", .Some("1.19.0.4"), [("arch", "amd64")], .None)?
+    // deb-012 (required/validate): Roundtrip test for PURL type: deb
+    check_validate_ok("pkg:deb/ubuntu/dpkg@1.19.0.4?arch=amd64", "pkg:deb/ubuntu/dpkg@1.19.0.4?arch=amd64")?
+    // deb-013 (required/build): Build test  for PURL type: deb
+    check_build_ok("deb", move .Some("ubuntu"), "dpkg", move .Some("1.19.0.4"), move [("arch", "amd64")], move .None, "pkg:deb/ubuntu/dpkg@1.19.0.4?arch=amd64")?
+    // deb-014 (required/parse): Parse test for PURL type: deb
+    check_parse_ok("pkg:deb/debian/attr@1:2.4.47-2?arch=source", "deb", .Some("debian"), "attr", .Some("1:2.4.47-2"), [("arch", "source")], .None)?
+    // deb-015 (required/validate): Roundtrip test for PURL type: deb
+    check_validate_ok("pkg:deb/debian/attr@1:2.4.47-2?arch=source", "pkg:deb/debian/attr@1:2.4.47-2?arch=source")?
+    // deb-016 (required/build): Build test  for PURL type: deb
+    check_build_ok("deb", move .Some("debian"), "attr", move .Some("1:2.4.47-2"), move [("arch", "source")], move .None, "pkg:deb/debian/attr@1:2.4.47-2?arch=source")?
+    // deb-017 (required/parse): Parse test for PURL type: deb
+    check_parse_ok("pkg:deb/debian/attr@1:2.4.47-2%2Bb1?arch=amd64", "deb", .Some("debian"), "attr", .Some("1:2.4.47-2+b1"), [("arch", "amd64")], .None)?
+    // deb-018 (required/validate): Roundtrip test for PURL type: deb
+    check_validate_ok("pkg:deb/debian/attr@1:2.4.47-2%2Bb1?arch=amd64", "pkg:deb/debian/attr@1:2.4.47-2%2Bb1?arch=amd64")?
+    // deb-019 (required/build): Build test  for PURL type: deb
+    check_build_ok("deb", move .Some("debian"), "attr", move .Some("1:2.4.47-2+b1"), move [("arch", "amd64")], move .None, "pkg:deb/debian/attr@1:2.4.47-2%2Bb1?arch=amd64")?
+}
+
+test "purl-spec official: docker-test (13 cases)" {
+    // docker-001 (recommended/validate): docker uses qualifiers and hash image id as versions. Roundtrip an input purl wrongly percent encoded to canonical.
+    check_validate_ok("pkg:docker/customer/dockerimage@sha256%3A244fd47e07d1004f0aed9c?repository_url=gcr.io", "pkg:docker/customer/dockerimage@sha256:244fd47e07d1004f0aed9c?repository_url=gcr.io")?
+    // docker-002 (required/parse): docker uses qualifiers and hash image id as versions
+    check_parse_ok("pkg:docker/customer/dockerimage@sha256:244fd47e07d1004f0aed9c?repository_url=gcr.io", "docker", .Some("customer"), "dockerimage", .Some("sha256:244fd47e07d1004f0aed9c"), [("repository_url", "gcr.io")], .None)?
+    // docker-003 (required/validate): docker uses qualifiers and hash image id as versions. Roundtrip a canonical input to canonical output.
+    check_validate_ok("pkg:docker/customer/dockerimage@sha256:244fd47e07d1004f0aed9c?repository_url=gcr.io", "pkg:docker/customer/dockerimage@sha256:244fd47e07d1004f0aed9c?repository_url=gcr.io")?
+    // docker-004 (required/build): docker uses qualifiers and hash image id as versions
+    check_build_ok("docker", move .Some("customer"), "dockerimage", move .Some("sha256:244fd47e07d1004f0aed9c"), move [("repository_url", "gcr.io")], move .None, "pkg:docker/customer/dockerimage@sha256:244fd47e07d1004f0aed9c?repository_url=gcr.io")?
+    // docker-005 (required/parse): Parse test for PURL type: docker
+    check_parse_ok("pkg:docker/cassandra@latest", "docker", .None, "cassandra", .Some("latest"), Vec.new<(str, str)>(), .None)?
+    // docker-006 (required/validate): Roundtrip test for PURL type: docker
+    check_validate_ok("pkg:docker/cassandra@latest", "pkg:docker/cassandra@latest")?
+    // docker-007 (required/build): Build test  for PURL type: docker
+    check_build_ok("docker", move .None, "cassandra", move .Some("latest"), move Vec.new<(str, str)>(), move .None, "pkg:docker/cassandra@latest")?
+    // docker-008 (required/parse): Parse test for PURL type: docker
+    check_parse_ok("pkg:docker/smartentry/debian@dc437cc87d10", "docker", .Some("smartentry"), "debian", .Some("dc437cc87d10"), Vec.new<(str, str)>(), .None)?
+    // docker-009 (required/validate): Roundtrip test for PURL type: docker
+    check_validate_ok("pkg:docker/smartentry/debian@dc437cc87d10", "pkg:docker/smartentry/debian@dc437cc87d10")?
+    // docker-010 (required/build): Build test  for PURL type: docker
+    check_build_ok("docker", move .Some("smartentry"), "debian", move .Some("dc437cc87d10"), move Vec.new<(str, str)>(), move .None, "pkg:docker/smartentry/debian@dc437cc87d10")?
+    // docker-011 (required/parse): Parse test for PURL type: docker
+    check_parse_ok("pkg:docker/customer/dockerimage@sha256:244fd47e07d10?repository_url=gcr.io", "docker", .Some("customer"), "dockerimage", .Some("sha256:244fd47e07d10"), [("repository_url", "gcr.io")], .None)?
+    // docker-012 (required/validate): Roundtrip test for PURL type: docker
+    check_validate_ok("pkg:docker/customer/dockerimage@sha256:244fd47e07d10?repository_url=gcr.io", "pkg:docker/customer/dockerimage@sha256:244fd47e07d10?repository_url=gcr.io")?
+    // docker-013 (required/build): Build test  for PURL type: docker
+    check_build_ok("docker", move .Some("customer"), "dockerimage", move .Some("sha256:244fd47e07d10"), move [("repository_url", "gcr.io")], move .None, "pkg:docker/customer/dockerimage@sha256:244fd47e07d10?repository_url=gcr.io")?
+}
+
+test "purl-spec official: gem-test (10 cases)" {
+    // gem-001 (recommended/validate): Ruby gems can use qualifiers. Roundtrip an input purl to canonical.
+    check_validate_ok("pkg:gem/jruby-launcher@1.1.2?Platform=java", "pkg:gem/jruby-launcher@1.1.2?platform=java")?
+    // gem-002 (required/parse): Ruby gems can use qualifiers
+    check_parse_strict_fail("pkg:gem/jruby-launcher@1.1.2?Platform=java")
+    // gem-003 (required/validate): Ruby gems can use qualifiers. Roundtrip a canonical input to canonical output.
+    check_validate_ok("pkg:gem/jruby-launcher@1.1.2?platform=java", "pkg:gem/jruby-launcher@1.1.2?platform=java")?
+    // gem-004 (required/build): Ruby gems can use qualifiers
+    check_build_ok("gem", move .None, "jruby-launcher", move .Some("1.1.2"), move [("platform", "java")], move .None, "pkg:gem/jruby-launcher@1.1.2?platform=java")?
+    // gem-005 (required/parse): Parse test for PURL type: gem
+    check_parse_ok("pkg:gem/ruby-advisory-db-check@0.12.4", "gem", .None, "ruby-advisory-db-check", .Some("0.12.4"), Vec.new<(str, str)>(), .None)?
+    // gem-006 (required/validate): Roundtrip test for PURL type: gem
+    check_validate_ok("pkg:gem/ruby-advisory-db-check@0.12.4", "pkg:gem/ruby-advisory-db-check@0.12.4")?
+    // gem-007 (required/build): Build test  for PURL type: gem
+    check_build_ok("gem", move .None, "ruby-advisory-db-check", move .Some("0.12.4"), move Vec.new<(str, str)>(), move .None, "pkg:gem/ruby-advisory-db-check@0.12.4")?
+    // gem-008 (required/parse): Parse test for PURL type: gem
+    check_parse_ok("pkg:gem/jruby-launcher@1.1.2?platform=java", "gem", .None, "jruby-launcher", .Some("1.1.2"), [("platform", "java")], .None)?
+    // gem-009 (required/validate): Roundtrip test for PURL type: gem
+    check_validate_ok("pkg:gem/jruby-launcher@1.1.2?platform=java", "pkg:gem/jruby-launcher@1.1.2?platform=java")?
+    // gem-010 (required/build): Build test  for PURL type: gem
+    check_build_ok("gem", move .None, "jruby-launcher", move .Some("1.1.2"), move [("platform", "java")], move .None, "pkg:gem/jruby-launcher@1.1.2?platform=java")?
+}
+
+test "purl-spec official: generic-test (9 cases)" {
+    // generic-001 (required/parse): Parse test for PURL type: generic
+    check_parse_ok("pkg:generic/openssl@1.1.10g", "generic", .None, "openssl", .Some("1.1.10g"), Vec.new<(str, str)>(), .None)?
+    // generic-002 (required/validate): Roundtrip test for PURL type: generic
+    check_validate_ok("pkg:generic/openssl@1.1.10g", "pkg:generic/openssl@1.1.10g")?
+    // generic-003 (required/build): Build test  for PURL type: generic
+    check_build_ok("generic", move .None, "openssl", move .Some("1.1.10g"), move Vec.new<(str, str)>(), move .None, "pkg:generic/openssl@1.1.10g")?
+    // generic-004 (required/parse): Parse test for PURL type: generic
+    check_parse_ok("pkg:generic/openssl@1.1.10g?download_url=https://openssl.org/source/openssl-1.1.0g.tar.gz&checksum=sha256:de4d501267da", "generic", .None, "openssl", .Some("1.1.10g"), [("checksum", "sha256:de4d501267da"), ("download_url", "https://openssl.org/source/openssl-1.1.0g.tar.gz")], .None)?
+    // generic-005 (required/validate): Roundtrip test for PURL type: generic
+    check_validate_ok("pkg:generic/openssl@1.1.10g?download_url=https://openssl.org/source/openssl-1.1.0g.tar.gz&checksum=sha256:de4d501267da", "pkg:generic/openssl@1.1.10g?checksum=sha256:de4d501267da&download_url=https:%2F%2Fopenssl.org%2Fsource%2Fopenssl-1.1.0g.tar.gz")?
+    // generic-006 (required/build): Build test  for PURL type: generic
+    check_build_ok("generic", move .None, "openssl", move .Some("1.1.10g"), move [("checksum", "sha256:de4d501267da"), ("download_url", "https://openssl.org/source/openssl-1.1.0g.tar.gz")], move .None, "pkg:generic/openssl@1.1.10g?checksum=sha256:de4d501267da&download_url=https:%2F%2Fopenssl.org%2Fsource%2Fopenssl-1.1.0g.tar.gz")?
+    // generic-007 (required/parse): Parse test for PURL type: generic
+    check_parse_ok("pkg:generic/bitwarderl?vcs_url=git%2Bhttps://git.fsfe.org/dxtr/bitwarderl%40cc55108da32", "generic", .None, "bitwarderl", .None, [("vcs_url", "git+https://git.fsfe.org/dxtr/bitwarderl@cc55108da32")], .None)?
+    // generic-008 (required/validate): Roundtrip test for PURL type: generic
+    check_validate_ok("pkg:generic/bitwarderl?vcs_url=git%2Bhttps://git.fsfe.org/dxtr/bitwarderl%40cc55108da32", "pkg:generic/bitwarderl?vcs_url=git%2Bhttps:%2F%2Fgit.fsfe.org%2Fdxtr%2Fbitwarderl%40cc55108da32")?
+    // generic-009 (required/build): Build test  for PURL type: generic
+    check_build_ok("generic", move .None, "bitwarderl", move .None, move [("vcs_url", "git+https://git.fsfe.org/dxtr/bitwarderl@cc55108da32")], move .None, "pkg:generic/bitwarderl?vcs_url=git%2Bhttps:%2F%2Fgit.fsfe.org%2Fdxtr%2Fbitwarderl%40cc55108da32")?
+}
+
+test "purl-spec official: git-test (7 cases)" {
+    // git-001 (recommended/validate): git namespace and name should be lowercased. Validate an input purl.
+    check_validate_ok("pkg:git/github/Package-url/purl-Spec@244fd47e07d1004f0aed9c", "pkg:git/github/package-url/purl-spec@244fd47e07d1004f0aed9c")?
+    // git-002 (required/parse): Parse test for PURL type: git
+    check_parse_ok("pkg:git/codeberg.org/forgejo/forgejo@a72d2c07cfca03b55371089de6aa230d8c951fa0", "git", .Some("codeberg.org"), "forgejo/forgejo", .Some("a72d2c07cfca03b55371089de6aa230d8c951fa0"), Vec.new<(str, str)>(), .None)?
+    // git-003 (required/validate): Validate test for PURL type: git
+    check_validate_ok("pkg:git/codeberg.org/forgejo/forgejo@a72d2c07cfca03b55371089de6aa230d8c951fa0", "pkg:git/codeberg.org/forgejo/forgejo@a72d2c07cfca03b55371089de6aa230d8c951fa0")?
+    // git-004 (required/build): Build test  for PURL type: git
+    check_build_ok("git", move .Some("codeberg.org"), "forgejo/forgejo", move .Some("a72d2c07cfca03b55371089de6aa230d8c951fa0"), move Vec.new<(str, str)>(), move .None, "pkg:git/codeberg.org/forgejo/forgejo@a72d2c07cfca03b55371089de6aa230d8c951fa0")?
+    // git-005 (required/parse): Parse test for PURL type: git
+    check_parse_ok("pkg:git/codeberg.org/forgejo/forgejo@a72d2c07cfca03b55371089de6aa230d8c951fa0#options/locale_readme.md", "git", .Some("codeberg.org"), "forgejo/forgejo", .Some("a72d2c07cfca03b55371089de6aa230d8c951fa0"), Vec.new<(str, str)>(), .Some("options/locale_readme.md"))?
+    // git-006 (required/validate): Validate test for PURL type: git
+    check_validate_ok("pkg:git/codeberg.org/forgejo/forgejo@a72d2c07cfca03b55371089de6aa230d8c951fa0#options/locale_readme.md", "pkg:git/codeberg.org/forgejo/forgejo@a72d2c07cfca03b55371089de6aa230d8c951fa0#options/locale_readme.md")?
+    // git-007 (required/build): Build test  for PURL type: git
+    check_build_ok("git", move .Some("codeberg.org"), "forgejo/forgejo", move .Some("a72d2c07cfca03b55371089de6aa230d8c951fa0"), move Vec.new<(str, str)>(), move .Some("options/locale_readme.md"), "pkg:git/codeberg.org/forgejo/forgejo@a72d2c07cfca03b55371089de6aa230d8c951fa0#options/locale_readme.md")?
+}
+
+test "purl-spec official: github-test (10 cases)" {
+    // github-001 (recommended/validate): github namespace and name should be lowercased. Roundtrip an input purl to canonical.
+    check_validate_ok("pkg:github/Package-url/purl-Spec@244fd47e07d1004f0aed9c", "pkg:github/package-url/purl-spec@244fd47e07d1004f0aed9c")?
+    // github-002 (required/parse): github namespace and name should be lowercased
+    check_parse_ok("pkg:github/Package-url/purl-Spec@244fd47e07d1004f0aed9c", "github", .Some("package-url"), "purl-spec", .Some("244fd47e07d1004f0aed9c"), Vec.new<(str, str)>(), .None)?
+    // github-003 (required/validate): github namespace and name should be lowercased. Roundtrip a canonical input to canonical output.
+    check_validate_ok("pkg:github/package-url/purl-spec@244fd47e07d1004f0aed9c", "pkg:github/package-url/purl-spec@244fd47e07d1004f0aed9c")?
+    // github-004 (required/build): github namespace and name should be lowercased
+    check_build_ok("github", move .Some("package-url"), "purl-spec", move .Some("244fd47e07d1004f0aed9c"), move Vec.new<(str, str)>(), move .None, "pkg:github/package-url/purl-spec@244fd47e07d1004f0aed9c")?
+    // github-005 (required/parse): Parse test for PURL type: github
+    check_parse_ok("pkg:github/package-url/purl-spec@244fd47e07d1004", "github", .Some("package-url"), "purl-spec", .Some("244fd47e07d1004"), Vec.new<(str, str)>(), .None)?
+    // github-006 (required/validate): Roundtrip test for PURL type: github
+    check_validate_ok("pkg:github/package-url/purl-spec@244fd47e07d1004", "pkg:github/package-url/purl-spec@244fd47e07d1004")?
+    // github-007 (required/build): Build test  for PURL type: github
+    check_build_ok("github", move .Some("package-url"), "purl-spec", move .Some("244fd47e07d1004"), move Vec.new<(str, str)>(), move .None, "pkg:github/package-url/purl-spec@244fd47e07d1004")?
+    // github-008 (required/parse): Parse test for PURL type: github
+    check_parse_ok("pkg:github/package-url/purl-spec@244fd47e07d1004#everybody/loves/dogs", "github", .Some("package-url"), "purl-spec", .Some("244fd47e07d1004"), Vec.new<(str, str)>(), .Some("everybody/loves/dogs"))?
+    // github-009 (required/validate): Roundtrip test for PURL type: github
+    check_validate_ok("pkg:github/package-url/purl-spec@244fd47e07d1004#everybody/loves/dogs", "pkg:github/package-url/purl-spec@244fd47e07d1004#everybody/loves/dogs")?
+    // github-010 (required/build): Build test  for PURL type: github
+    check_build_ok("github", move .Some("package-url"), "purl-spec", move .Some("244fd47e07d1004"), move Vec.new<(str, str)>(), move .Some("everybody/loves/dogs"), "pkg:github/package-url/purl-spec@244fd47e07d1004#everybody/loves/dogs")?
+}
+
+test "purl-spec official: golang-test (17 cases)" {
+    // golang-001 (recommended/validate): valid go purl without version and with subpath. Roundtrip an input purl to canonical.
+    check_validate_ok("pkg:GOLANG/google.golang.org/genproto#/googleapis/api/annotations/", "pkg:golang/google.golang.org/genproto#googleapis/api/annotations")?
+    // golang-002 (required/parse): valid go purl without version and with subpath
+    check_parse_ok("pkg:GOLANG/google.golang.org/genproto#/googleapis/api/annotations/", "golang", .Some("google.golang.org"), "genproto", .None, Vec.new<(str, str)>(), .Some("googleapis/api/annotations"))?
+    // golang-003 (required/validate): valid go purl without version and with subpath. Roundtrip a canonical input to canonical output.
+    check_validate_ok("pkg:golang/google.golang.org/genproto#googleapis/api/annotations", "pkg:golang/google.golang.org/genproto#googleapis/api/annotations")?
+    // golang-004 (required/build): valid go purl without version and with subpath
+    check_build_ok("golang", move .Some("google.golang.org"), "genproto", move .None, move Vec.new<(str, str)>(), move .Some("googleapis/api/annotations"), "pkg:golang/google.golang.org/genproto#googleapis/api/annotations")?
+    // golang-005 (recommended/validate): valid go purl with version and subpath. Roundtrip an input purl to canonical.
+    check_validate_ok("pkg:GOLANG/google.golang.org/genproto@abcdedf#/googleapis/api/annotations/", "pkg:golang/google.golang.org/genproto@abcdedf#googleapis/api/annotations")?
+    // golang-006 (required/parse): valid go purl with version and subpath
+    check_parse_ok("pkg:GOLANG/google.golang.org/genproto@abcdedf#/googleapis/api/annotations/", "golang", .Some("google.golang.org"), "genproto", .Some("abcdedf"), Vec.new<(str, str)>(), .Some("googleapis/api/annotations"))?
+    // golang-007 (required/validate): valid go purl with version and subpath. Roundtrip a canonical input to canonical output.
+    check_validate_ok("pkg:golang/google.golang.org/genproto@abcdedf#googleapis/api/annotations", "pkg:golang/google.golang.org/genproto@abcdedf#googleapis/api/annotations")?
+    // golang-008 (required/build): valid go purl with version and subpath
+    check_build_ok("golang", move .Some("google.golang.org"), "genproto", move .Some("abcdedf"), move Vec.new<(str, str)>(), move .Some("googleapis/api/annotations"), "pkg:golang/google.golang.org/genproto@abcdedf#googleapis/api/annotations")?
+    // golang-009 (required/parse): Parse test for PURL type: golang
+    check_parse_ok("pkg:golang/github.com/gorilla/context@234fd47e07d1004f0aed9c", "golang", .Some("github.com/gorilla"), "context", .Some("234fd47e07d1004f0aed9c"), Vec.new<(str, str)>(), .None)?
+    // golang-010 (required/validate): Roundtrip test for PURL type: golang
+    check_validate_ok("pkg:golang/github.com/gorilla/context@234fd47e07d1004f0aed9c", "pkg:golang/github.com/gorilla/context@234fd47e07d1004f0aed9c")?
+    // golang-011 (required/build): Build test  for PURL type: golang
+    check_build_ok("golang", move .Some("github.com/gorilla"), "context", move .Some("234fd47e07d1004f0aed9c"), move Vec.new<(str, str)>(), move .None, "pkg:golang/github.com/gorilla/context@234fd47e07d1004f0aed9c")?
+    // golang-012 (required/parse): Parse test for PURL type: golang
+    check_parse_ok("pkg:golang/google.golang.org/genproto#googleapis/api/annotations", "golang", .Some("google.golang.org"), "genproto", .None, Vec.new<(str, str)>(), .Some("googleapis/api/annotations"))?
+    // golang-013 (required/validate): Roundtrip test for PURL type: golang
+    check_validate_ok("pkg:golang/google.golang.org/genproto#googleapis/api/annotations", "pkg:golang/google.golang.org/genproto#googleapis/api/annotations")?
+    // golang-014 (required/build): Build test  for PURL type: golang
+    check_build_ok("golang", move .Some("google.golang.org"), "genproto", move .None, move Vec.new<(str, str)>(), move .Some("googleapis/api/annotations"), "pkg:golang/google.golang.org/genproto#googleapis/api/annotations")?
+    // golang-015 (required/parse): Parse test for PURL type: golang
+    check_parse_ok("pkg:golang/github.com/gorilla/context@234fd47e07d1004f0aed9c#api", "golang", .Some("github.com/gorilla"), "context", .Some("234fd47e07d1004f0aed9c"), Vec.new<(str, str)>(), .Some("api"))?
+    // golang-016 (required/validate): Roundtrip test for PURL type: golang
+    check_validate_ok("pkg:golang/github.com/gorilla/context@234fd47e07d1004f0aed9c#api", "pkg:golang/github.com/gorilla/context@234fd47e07d1004f0aed9c#api")?
+    // golang-017 (required/build): Build test  for PURL type: golang
+    check_build_ok("golang", move .Some("github.com/gorilla"), "context", move .Some("234fd47e07d1004f0aed9c"), move Vec.new<(str, str)>(), move .Some("api"), "pkg:golang/github.com/gorilla/context@234fd47e07d1004f0aed9c#api")?
+}
+
+test "purl-spec official: hackage-test (16 cases)" {
+    // hackage-001 (recommended/validate): valid hackage purl. Roundtrip an input purl to canonical.
+    check_validate_ok("pkg:hackage/AC-HalfInteger@1.2.1", "pkg:hackage/AC-HalfInteger@1.2.1")?
+    // hackage-002 (required/parse): valid hackage purl
+    check_parse_ok("pkg:hackage/AC-HalfInteger@1.2.1", "hackage", .None, "AC-HalfInteger", .Some("1.2.1"), Vec.new<(str, str)>(), .None)?
+    // hackage-003 (required/validate): valid hackage purl. Roundtrip a canonical input to canonical output.
+    check_validate_ok("pkg:hackage/AC-HalfInteger@1.2.1", "pkg:hackage/AC-HalfInteger@1.2.1")?
+    // hackage-004 (required/build): valid hackage purl
+    check_build_ok("hackage", move .None, "AC-HalfInteger", move .Some("1.2.1"), move Vec.new<(str, str)>(), move .None, "pkg:hackage/AC-HalfInteger@1.2.1")?
+    // hackage-005 (required/parse): name and version are always required
+    check_parse_fail("pkg:hackage")
+    // hackage-006 (required/parse): name and version are always required
+    check_parse_fail("pkg:hackage")
+    // hackage-007 (required/build): name and version are always required
+    check_build_fail("hackage", move .None, "", move .None, move Vec.new<(str, str)>(), move .None)
+    // hackage-008 (required/parse): Parse test for PURL type: hackage
+    check_parse_ok("pkg:hackage/a50@0.5", "hackage", .None, "a50", .Some("0.5"), Vec.new<(str, str)>(), .None)?
+    // hackage-009 (required/validate): Roundtrip test for PURL type: hackage
+    check_validate_ok("pkg:hackage/a50@0.5", "pkg:hackage/a50@0.5")?
+    // hackage-010 (required/build): Build test  for PURL type: hackage
+    check_build_ok("hackage", move .None, "a50", move .Some("0.5"), move Vec.new<(str, str)>(), move .None, "pkg:hackage/a50@0.5")?
+    // hackage-011 (required/parse): Parse test for PURL type: hackage
+    check_parse_ok("pkg:hackage/AC-HalfInteger@1.2.1", "hackage", .None, "AC-HalfInteger", .Some("1.2.1"), Vec.new<(str, str)>(), .None)?
+    // hackage-012 (required/validate): Roundtrip test for PURL type: hackage
+    check_validate_ok("pkg:hackage/AC-HalfInteger@1.2.1", "pkg:hackage/AC-HalfInteger@1.2.1")?
+    // hackage-013 (required/build): Build test  for PURL type: hackage
+    check_build_ok("hackage", move .None, "AC-HalfInteger", move .Some("1.2.1"), move Vec.new<(str, str)>(), move .None, "pkg:hackage/AC-HalfInteger@1.2.1")?
+    // hackage-014 (required/parse): Parse test for PURL type: hackage
+    check_parse_ok("pkg:hackage/3d-graphics-examples@0.0.0.2", "hackage", .None, "3d-graphics-examples", .Some("0.0.0.2"), Vec.new<(str, str)>(), .None)?
+    // hackage-015 (required/validate): Roundtrip test for PURL type: hackage
+    check_validate_ok("pkg:hackage/3d-graphics-examples@0.0.0.2", "pkg:hackage/3d-graphics-examples@0.0.0.2")?
+    // hackage-016 (required/build): Build test  for PURL type: hackage
+    check_build_ok("hackage", move .None, "3d-graphics-examples", move .Some("0.0.0.2"), move Vec.new<(str, str)>(), move .None, "pkg:hackage/3d-graphics-examples@0.0.0.2")?
+}
+
+test "purl-spec official: hex-test (12 cases)" {
+    // hex-001 (required/parse): Parse test for PURL type: hex
+    check_parse_ok("pkg:hex/jason@1.1.2", "hex", .None, "jason", .Some("1.1.2"), Vec.new<(str, str)>(), .None)?
+    // hex-002 (required/validate): Roundtrip test for PURL type: hex
+    check_validate_ok("pkg:hex/jason@1.1.2", "pkg:hex/jason@1.1.2")?
+    // hex-003 (required/build): Build test  for PURL type: hex
+    check_build_ok("hex", move .None, "jason", move .Some("1.1.2"), move Vec.new<(str, str)>(), move .None, "pkg:hex/jason@1.1.2")?
+    // hex-004 (required/parse): Parse test for PURL type: hex
+    check_parse_ok("pkg:hex/acme/foo@2.3.", "hex", .Some("acme"), "foo", .Some("2.3."), Vec.new<(str, str)>(), .None)?
+    // hex-005 (required/validate): Roundtrip test for PURL type: hex
+    check_validate_ok("pkg:hex/acme/foo@2.3.", "pkg:hex/acme/foo@2.3.")?
+    // hex-006 (required/build): Build test  for PURL type: hex
+    check_build_ok("hex", move .Some("acme"), "foo", move .Some("2.3."), move Vec.new<(str, str)>(), move .None, "pkg:hex/acme/foo@2.3.")?
+    // hex-007 (required/parse): Parse test for PURL type: hex
+    check_parse_ok("pkg:hex/phoenix_html@2.13.3#priv/static/phoenix_html.js", "hex", .None, "phoenix_html", .Some("2.13.3"), Vec.new<(str, str)>(), .Some("priv/static/phoenix_html.js"))?
+    // hex-008 (required/validate): Roundtrip test for PURL type: hex
+    check_validate_ok("pkg:hex/phoenix_html@2.13.3#priv/static/phoenix_html.js", "pkg:hex/phoenix_html@2.13.3#priv/static/phoenix_html.js")?
+    // hex-009 (required/build): Build test  for PURL type: hex
+    check_build_ok("hex", move .None, "phoenix_html", move .Some("2.13.3"), move Vec.new<(str, str)>(), move .Some("priv/static/phoenix_html.js"), "pkg:hex/phoenix_html@2.13.3#priv/static/phoenix_html.js")?
+    // hex-010 (required/parse): Parse test for PURL type: hex
+    check_parse_ok("pkg:hex/bar@1.2.3?repository_url=https://myrepo.example.com", "hex", .None, "bar", .Some("1.2.3"), [("repository_url", "https://myrepo.example.com")], .None)?
+    // hex-011 (required/validate): Roundtrip test for PURL type: hex
+    check_validate_ok("pkg:hex/bar@1.2.3?repository_url=https://myrepo.example.com", "pkg:hex/bar@1.2.3?repository_url=https:%2F%2Fmyrepo.example.com")?
+    // hex-012 (required/build): Build test  for PURL type: hex
+    check_build_ok("hex", move .None, "bar", move .Some("1.2.3"), move [("repository_url", "https://myrepo.example.com")], move .None, "pkg:hex/bar@1.2.3?repository_url=https:%2F%2Fmyrepo.example.com")?
+}
+
+test "purl-spec official: huggingface-test (18 cases)" {
+    // huggingface-001 (recommended/validate): minimal Hugging Face model. Roundtrip an input purl to canonical.
+    check_validate_ok("pkg:huggingface/distilbert/distilbert-base-uncased@043235d6088ecd3dd5fb5ca3592b6913fd516027", "pkg:huggingface/distilbert/distilbert-base-uncased@043235d6088ecd3dd5fb5ca3592b6913fd516027")?
+    // huggingface-002 (required/parse): minimal Hugging Face model
+    check_parse_ok("pkg:huggingface/distilbert/distilbert-base-uncased@043235d6088ecd3dd5fb5ca3592b6913fd516027", "huggingface", .Some("distilbert"), "distilbert-base-uncased", .Some("043235d6088ecd3dd5fb5ca3592b6913fd516027"), Vec.new<(str, str)>(), .None)?
+    // huggingface-003 (required/validate): minimal Hugging Face model. Roundtrip a canonical input to canonical output.
+    check_validate_ok("pkg:huggingface/distilbert/distilbert-base-uncased@043235d6088ecd3dd5fb5ca3592b6913fd516027", "pkg:huggingface/distilbert/distilbert-base-uncased@043235d6088ecd3dd5fb5ca3592b6913fd516027")?
+    // huggingface-004 (required/build): minimal Hugging Face model
+    check_build_ok("huggingface", move .Some("distilbert"), "distilbert-base-uncased", move .Some("043235d6088ecd3dd5fb5ca3592b6913fd516027"), move Vec.new<(str, str)>(), move .None, "pkg:huggingface/distilbert/distilbert-base-uncased@043235d6088ecd3dd5fb5ca3592b6913fd516027")?
+    // huggingface-005 (recommended/validate): Hugging Face model with staging endpoint. Roundtrip an input purl to canonical.
+    check_validate_ok("pkg:huggingface/microsoft/deberta-v3-base@559062ad13d311b87b2c455e67dcd5f1c8f65111?repository_url=https://hub-ci.huggingface.co", "pkg:huggingface/microsoft/deberta-v3-base@559062ad13d311b87b2c455e67dcd5f1c8f65111?repository_url=https:%2F%2Fhub-ci.huggingface.co")?
+    // huggingface-006 (required/parse): Hugging Face model with staging endpoint
+    check_parse_ok("pkg:huggingface/microsoft/deberta-v3-base@559062ad13d311b87b2c455e67dcd5f1c8f65111?repository_url=https://hub-ci.huggingface.co", "huggingface", .Some("microsoft"), "deberta-v3-base", .Some("559062ad13d311b87b2c455e67dcd5f1c8f65111"), [("repository_url", "https://hub-ci.huggingface.co")], .None)?
+    // huggingface-007 (required/validate): Hugging Face model with staging endpoint. Roundtrip a canonical input to canonical output.
+    check_validate_ok("pkg:huggingface/microsoft/deberta-v3-base@559062ad13d311b87b2c455e67dcd5f1c8f65111?repository_url=https://hub-ci.huggingface.co", "pkg:huggingface/microsoft/deberta-v3-base@559062ad13d311b87b2c455e67dcd5f1c8f65111?repository_url=https:%2F%2Fhub-ci.huggingface.co")?
+    // huggingface-008 (required/build): Hugging Face model with staging endpoint
+    check_build_ok("huggingface", move .Some("microsoft"), "deberta-v3-base", move .Some("559062ad13d311b87b2c455e67dcd5f1c8f65111"), move [("repository_url", "https://hub-ci.huggingface.co")], move .None, "pkg:huggingface/microsoft/deberta-v3-base@559062ad13d311b87b2c455e67dcd5f1c8f65111?repository_url=https:%2F%2Fhub-ci.huggingface.co")?
+    // huggingface-009 (recommended/validate): Hugging Face model with various cases. Roundtrip an input purl to canonical.
+    check_validate_ok("pkg:huggingface/EleutherAI/gpt-neo-1.3B@797174552AE47F449AB70B684CABCB6603E5E85E", "pkg:huggingface/EleutherAI/gpt-neo-1.3B@797174552ae47f449ab70b684cabcb6603e5e85e")?
+    // huggingface-010 (required/parse): Hugging Face model with various cases
+    check_parse_ok("pkg:huggingface/EleutherAI/gpt-neo-1.3B@797174552AE47F449AB70B684CABCB6603E5E85E", "huggingface", .Some("EleutherAI"), "gpt-neo-1.3B", .Some("797174552ae47f449ab70b684cabcb6603e5e85e"), Vec.new<(str, str)>(), .None)?
+    // huggingface-011 (required/validate): Hugging Face model with various cases. Roundtrip a canonical input to canonical output.
+    check_validate_ok("pkg:huggingface/EleutherAI/gpt-neo-1.3B@797174552ae47f449ab70b684cabcb6603e5e85e", "pkg:huggingface/EleutherAI/gpt-neo-1.3B@797174552ae47f449ab70b684cabcb6603e5e85e")?
+    // huggingface-012 (required/build): Hugging Face model with various cases
+    check_build_ok("huggingface", move .Some("EleutherAI"), "gpt-neo-1.3B", move .Some("797174552ae47f449ab70b684cabcb6603e5e85e"), move Vec.new<(str, str)>(), move .None, "pkg:huggingface/EleutherAI/gpt-neo-1.3B@797174552ae47f449ab70b684cabcb6603e5e85e")?
+    // huggingface-013 (required/parse): Parse test for PURL type: huggingface
+    check_parse_ok("pkg:huggingface/distilbert/distilbert-base-uncased@043235d6088ecd3dd5fb5ca3592b6913fd516027", "huggingface", .Some("distilbert"), "distilbert-base-uncased", .Some("043235d6088ecd3dd5fb5ca3592b6913fd516027"), Vec.new<(str, str)>(), .None)?
+    // huggingface-014 (required/validate): Roundtrip test for PURL type: huggingface
+    check_validate_ok("pkg:huggingface/distilbert/distilbert-base-uncased@043235d6088ecd3dd5fb5ca3592b6913fd516027", "pkg:huggingface/distilbert/distilbert-base-uncased@043235d6088ecd3dd5fb5ca3592b6913fd516027")?
+    // huggingface-015 (required/build): Build test  for PURL type: huggingface
+    check_build_ok("huggingface", move .Some("distilbert"), "distilbert-base-uncased", move .Some("043235d6088ecd3dd5fb5ca3592b6913fd516027"), move Vec.new<(str, str)>(), move .None, "pkg:huggingface/distilbert/distilbert-base-uncased@043235d6088ecd3dd5fb5ca3592b6913fd516027")?
+    // huggingface-016 (required/parse): Parse test for PURL type: huggingface
+    check_parse_ok("pkg:huggingface/microsoft/deberta-v3-base@559062ad13d311b87b2c455e67dcd5f1c8f65111?repository_url=https://hub-ci.huggingface.co", "huggingface", .Some("microsoft"), "deberta-v3-base", .Some("559062ad13d311b87b2c455e67dcd5f1c8f65111"), [("repository_url", "https://hub-ci.huggingface.co")], .None)?
+    // huggingface-017 (required/validate): Roundtrip test for PURL type: huggingface
+    check_validate_ok("pkg:huggingface/microsoft/deberta-v3-base@559062ad13d311b87b2c455e67dcd5f1c8f65111?repository_url=https://hub-ci.huggingface.co", "pkg:huggingface/microsoft/deberta-v3-base@559062ad13d311b87b2c455e67dcd5f1c8f65111?repository_url=https:%2F%2Fhub-ci.huggingface.co")?
+    // huggingface-018 (required/build): Build test  for PURL type: huggingface
+    check_build_ok("huggingface", move .Some("microsoft"), "deberta-v3-base", move .Some("559062ad13d311b87b2c455e67dcd5f1c8f65111"), move [("repository_url", "https://hub-ci.huggingface.co")], move .None, "pkg:huggingface/microsoft/deberta-v3-base@559062ad13d311b87b2c455e67dcd5f1c8f65111?repository_url=https:%2F%2Fhub-ci.huggingface.co")?
+}
+
+test "purl-spec official: julia-test (13 cases)" {
+    // julia-001 (required/parse): valid julia purl for stdlib package with version and uuid
+    check_parse_ok("pkg:julia/Dates@1.9.0?uuid=ade2ca70-3891-5945-98fb-dc099432e06a", "julia", .None, "Dates", .Some("1.9.0"), [("uuid", "ade2ca70-3891-5945-98fb-dc099432e06a")], .None)?
+    // julia-002 (required/parse): valid julia purl for stdlib package with uuid but no version
+    check_parse_ok("pkg:julia/Dates?uuid=ade2ca70-3891-5945-98fb-dc099432e06a", "julia", .None, "Dates", .None, [("uuid", "ade2ca70-3891-5945-98fb-dc099432e06a")], .None)?
+    // julia-003 (required/parse): valid julia purl, version and uuid
+    check_parse_ok("pkg:julia/AWS@1.88.0?uuid=fbe9abb3-538b-5e4e-ba9e-bc94f4f92ebc", "julia", .None, "AWS", .Some("1.88.0"), [("uuid", "fbe9abb3-538b-5e4e-ba9e-bc94f4f92ebc")], .None)?
+    // julia-004 (required/parse): valid julia purl with both uuid and repository_url qualifiers
+    check_parse_ok("pkg:julia/RegisterQD@0.3.1?repository_url=https://github.com/HolyLab/HolyLabRegistry&uuid=ac24ea0c-1830-11e9-18d4-81f172323054", "julia", .None, "RegisterQD", .Some("0.3.1"), [("repository_url", "https://github.com/HolyLab/HolyLabRegistry"), ("uuid", "ac24ea0c-1830-11e9-18d4-81f172323054")], .None)?
+    // julia-005 (required/build): valid julia purl build test - stdlib package with version and uuid
+    check_build_ok("julia", move .None, "Dates", move .Some("1.9.0"), move [("uuid", "ade2ca70-3891-5945-98fb-dc099432e06a")], move .None, "pkg:julia/Dates@1.9.0?uuid=ade2ca70-3891-5945-98fb-dc099432e06a")?
+    // julia-006 (required/build): valid julia purl build test with both qualifiers
+    check_build_ok("julia", move .None, "RegisterQD", move .Some("0.3.1"), move [("repository_url", "https://github.com/HolyLab/HolyLabRegistry"), ("uuid", "ac24ea0c-1830-11e9-18d4-81f172323054")], move .None, "pkg:julia/RegisterQD@0.3.1?repository_url=https:%2F%2Fgithub.com%2FHolyLab%2FHolyLabRegistry&uuid=ac24ea0c-1830-11e9-18d4-81f172323054")?
+    // julia-007 (required/validate): valid julia purl roundtrip test - basic package
+    check_validate_ok("pkg:julia/Dates@1.9.0?uuid=ade2ca70-3891-5945-98fb-dc099432e06a", "pkg:julia/Dates@1.9.0?uuid=ade2ca70-3891-5945-98fb-dc099432e06a")?
+    // julia-008 (recommended/validate): valid julia purl roundtrip test - multiple qualifiers
+    check_validate_ok("pkg:julia/RegisterQD@0.3.1?repository_url=https://github.com/HolyLab/HolyLabRegistry&uuid=ac24ea0c-1830-11e9-18d4-81f172323054", "pkg:julia/RegisterQD@0.3.1?repository_url=https:%2F%2Fgithub.com%2FHolyLab%2FHolyLabRegistry&uuid=ac24ea0c-1830-11e9-18d4-81f172323054")?
+    // julia-009 (required/parse): invalid julia purl without name
+    check_parse_fail("pkg:julia/@1.9.0")
+    // julia-010 (required/parse): invalid julia purl with only type
+    check_parse_fail("pkg:julia")
+    // julia-011 (required/build): invalid julia purl build test - null name
+    check_build_fail("julia", move .None, "", move .Some("1.9.0"), move [("uuid", "ade2ca70-3891-5945-98fb-dc099432e06a")], move .None)
+    // julia-012 (required/build): invalid julia purl build test - empty name
+    check_build_fail("julia", move .None, "", move .Some("1.9.0"), move [("uuid", "ade2ca70-3891-5945-98fb-dc099432e06a")], move .None)
+    // julia-013 (required/parse): invalid julia purl for package without uuid
+    check_parse_fail("pkg:julia/Dates")
+}
+
+test "purl-spec official: luarocks-test (9 cases)" {
+    // luarocks-001 (required/parse): Parse test for PURL type: luarocks
+    check_parse_ok("pkg:luarocks/luasocket@3.1.0-1", "luarocks", .None, "luasocket", .Some("3.1.0-1"), Vec.new<(str, str)>(), .None)?
+    // luarocks-002 (required/validate): Roundtrip test for PURL type: luarocks
+    check_validate_ok("pkg:luarocks/luasocket@3.1.0-1", "pkg:luarocks/luasocket@3.1.0-1")?
+    // luarocks-003 (required/build): Build test  for PURL type: luarocks
+    check_build_ok("luarocks", move .None, "luasocket", move .Some("3.1.0-1"), move Vec.new<(str, str)>(), move .None, "pkg:luarocks/luasocket@3.1.0-1")?
+    // luarocks-004 (required/parse): Parse test for PURL type: luarocks
+    check_parse_ok("pkg:luarocks/hisham/luafilesystem@1.8.0-1", "luarocks", .Some("hisham"), "luafilesystem", .Some("1.8.0-1"), Vec.new<(str, str)>(), .None)?
+    // luarocks-005 (required/validate): Roundtrip test for PURL type: luarocks
+    check_validate_ok("pkg:luarocks/hisham/luafilesystem@1.8.0-1", "pkg:luarocks/hisham/luafilesystem@1.8.0-1")?
+    // luarocks-006 (required/build): Build test  for PURL type: luarocks
+    check_build_ok("luarocks", move .Some("hisham"), "luafilesystem", move .Some("1.8.0-1"), move Vec.new<(str, str)>(), move .None, "pkg:luarocks/hisham/luafilesystem@1.8.0-1")?
+    // luarocks-007 (required/parse): Parse test for PURL type: luarocks
+    check_parse_ok("pkg:luarocks/username/packagename@0.1.0-1?repository_url=https://example.com/private_rocks_server/", "luarocks", .Some("username"), "packagename", .Some("0.1.0-1"), [("repository_url", "https://example.com/private_rocks_server/")], .None)?
+    // luarocks-008 (required/validate): Roundtrip test for PURL type: luarocks
+    check_validate_ok("pkg:luarocks/username/packagename@0.1.0-1?repository_url=https://example.com/private_rocks_server/", "pkg:luarocks/username/packagename@0.1.0-1?repository_url=https:%2F%2Fexample.com%2Fprivate_rocks_server%2F")?
+    // luarocks-009 (required/build): Build test  for PURL type: luarocks
+    check_build_ok("luarocks", move .Some("username"), "packagename", move .Some("0.1.0-1"), move [("repository_url", "https://example.com/private_rocks_server/")], move .None, "pkg:luarocks/username/packagename@0.1.0-1?repository_url=https:%2F%2Fexample.com%2Fprivate_rocks_server%2F")?
+}
+
+test "purl-spec official: maven-test (61 cases)" {
+    // maven-001 (recommended/validate): valid maven purl. Roundtrip an input purl to canonical.
+    check_validate_ok("pkg:maven/org.apache.commons/io@1.3.4", "pkg:maven/org.apache.commons/io@1.3.4")?
+    // maven-002 (required/parse): valid maven purl
+    check_parse_ok("pkg:maven/org.apache.commons/io@1.3.4", "maven", .Some("org.apache.commons"), "io", .Some("1.3.4"), Vec.new<(str, str)>(), .None)?
+    // maven-003 (required/validate): valid maven purl. Roundtrip a canonical input to canonical output.
+    check_validate_ok("pkg:maven/org.apache.commons/io@1.3.4", "pkg:maven/org.apache.commons/io@1.3.4")?
+    // maven-004 (required/build): valid maven purl
+    check_build_ok("maven", move .Some("org.apache.commons"), "io", move .Some("1.3.4"), move Vec.new<(str, str)>(), move .None, "pkg:maven/org.apache.commons/io@1.3.4")?
+    // maven-005 (recommended/validate): basic valid maven purl without version. Roundtrip an input purl to canonical.
+    check_validate_ok("pkg:maven/org.apache.commons/io", "pkg:maven/org.apache.commons/io")?
+    // maven-006 (required/parse): basic valid maven purl without version
+    check_parse_ok("pkg:maven/org.apache.commons/io", "maven", .Some("org.apache.commons"), "io", .None, Vec.new<(str, str)>(), .None)?
+    // maven-007 (required/validate): basic valid maven purl without version. Roundtrip a canonical input to canonical output.
+    check_validate_ok("pkg:maven/org.apache.commons/io", "pkg:maven/org.apache.commons/io")?
+    // maven-008 (required/build): basic valid maven purl without version
+    check_build_ok("maven", move .Some("org.apache.commons"), "io", move .None, move Vec.new<(str, str)>(), move .None, "pkg:maven/org.apache.commons/io")?
+    // maven-009 (recommended/validate): maven often uses qualifiers. Roundtrip an input purl to canonical using mixedcase type
+    check_validate_ok("pkg:Maven/org.apache.xmlgraphics/batik-anim@1.9.1?classifier=sources&repositorY_url=https://repo.spring.io/release", "pkg:maven/org.apache.xmlgraphics/batik-anim@1.9.1?classifier=sources&repository_url=https:%2F%2Frepo.spring.io%2Frelease")?
+    // maven-010 (recommended/parse): maven often uses qualifiers here mixedcase type
+    check_parse_ok("pkg:Maven/org.apache.xmlgraphics/batik-anim@1.9.1?classifier=sources&repositorY_url=https://repo.spring.io/release", "maven", .Some("org.apache.xmlgraphics"), "batik-anim", .Some("1.9.1"), [("classifier", "sources"), ("repository_url", "https://repo.spring.io/release")], .None)?
+    // maven-011 (required/validate): maven often uses qualifiers. Roundtrip a canonical input to canonical output.
+    check_validate_ok("pkg:maven/org.apache.xmlgraphics/batik-anim@1.9.1?classifier=sources&repository_url=repo.spring.io/release", "pkg:maven/org.apache.xmlgraphics/batik-anim@1.9.1?classifier=sources&repository_url=repo.spring.io%2Frelease")?
+    // maven-012 (required/build): maven often uses qualifiers
+    check_build_ok("maven", move .Some("org.apache.xmlgraphics"), "batik-anim", move .Some("1.9.1"), move [("classifier", "sources"), ("repository_url", "repo.spring.io/release")], move .None, "pkg:maven/org.apache.xmlgraphics/batik-anim@1.9.1?classifier=sources&repository_url=repo.spring.io%2Frelease")?
+    // maven-013 (recommended/validate): maven pom reference. Roundtrip an input purl to canonical.
+    check_validate_ok("pkg:Maven/org.apache.xmlgraphics/batik-anim@1.9.1?type=pom&repositorY_url=repo.spring.io/release", "pkg:maven/org.apache.xmlgraphics/batik-anim@1.9.1?repository_url=repo.spring.io%2Frelease&type=pom")?
+    // maven-014 (required/parse): maven pom reference
+    check_parse_ok("pkg:Maven/org.apache.xmlgraphics/batik-anim@1.9.1?type=pom&repositorY_url=repo.spring.io/release", "maven", .Some("org.apache.xmlgraphics"), "batik-anim", .Some("1.9.1"), [("repository_url", "repo.spring.io/release"), ("type", "pom")], .None)?
+    // maven-015 (required/validate): maven pom reference. Roundtrip a canonical input to canonical output.
+    check_validate_ok("pkg:maven/org.apache.xmlgraphics/batik-anim@1.9.1?type=war&repository_url=https://repo.spring.io/release", "pkg:maven/org.apache.xmlgraphics/batik-anim@1.9.1?repository_url=https:%2F%2Frepo.spring.io%2Frelease&type=war")?
+    // maven-016 (required/build): maven pom reference
+    check_build_ok("maven", move .Some("org.apache.xmlgraphics"), "batik-anim", move .Some("1.9.1"), move [("classifier", "foo"), ("repository_url", "repo.spring.io/release")], move .None, "pkg:maven/org.apache.xmlgraphics/batik-anim@1.9.1?classifier=foo&repository_url=repo.spring.io%2Frelease")?
+    // maven-017 (recommended/validate): maven can come with a type qualifier. Roundtrip an input purl to canonical.
+    check_validate_ok("pkg:Maven/net.sf.jacob-project/jacob@1.14.3?classifier=x86&type=dll", "pkg:maven/net.sf.jacob-project/jacob@1.14.3?classifier=x86&type=dll")?
+    // maven-018 (required/parse): maven can come with a type qualifier
+    check_parse_ok("pkg:Maven/net.sf.jacob-project/jacob@1.14.3?classifier=x86&type=dll", "maven", .Some("net.sf.jacob-project"), "jacob", .Some("1.14.3"), [("classifier", "x86"), ("type", "dll")], .None)?
+    // maven-019 (required/validate): maven can come with a type qualifier. Roundtrip a canonical input to canonical output.
+    check_validate_ok("pkg:maven/net.sf.jacob-project/jacob@1.14.3?classifier=x86&type=dll", "pkg:maven/net.sf.jacob-project/jacob@1.14.3?classifier=x86&type=dll")?
+    // maven-020 (required/build): maven can come with a type qualifier
+    check_build_ok("maven", move .Some("net.sf.jacob-project"), "jacob", move .Some("1.14.3"), move [("classifier", "x86"), ("type", "dll")], move .None, "pkg:maven/net.sf.jacob-project/jacob@1.14.3?classifier=x86&type=dll")?
+    // maven-021 (recommended/validate): slash / after type is not significant. Roundtrip an input purl to canonical.
+    check_validate_ok("pkg:/maven/org.apache.commons/io", "pkg:maven/org.apache.commons/io")?
+    // maven-022 (required/parse): slash / after type is not significant
+    check_parse_ok("pkg:/maven/org.apache.commons/io", "maven", .Some("org.apache.commons"), "io", .None, Vec.new<(str, str)>(), .None)?
+    // maven-023 (required/validate): slash / after type is not significant. Roundtrip a canonical input to canonical output.
+    check_validate_ok("pkg:maven/org.apache.commons/io", "pkg:maven/org.apache.commons/io")?
+    // maven-024 (required/build): slash / after type is not significant
+    check_build_ok("maven", move .Some("org.apache.commons"), "io", move .None, move Vec.new<(str, str)>(), move .None, "pkg:maven/org.apache.commons/io")?
+    // maven-025 (recommended/validate): double slash // after type is not significant. Roundtrip an input purl to canonical.
+    check_validate_ok("pkg://maven/org.apache.commons/io", "pkg:maven/org.apache.commons/io")?
+    // maven-026 (required/parse): double slash // after type is not significant
+    check_parse_ok("pkg://maven/org.apache.commons/io", "maven", .Some("org.apache.commons"), "io", .None, Vec.new<(str, str)>(), .None)?
+    // maven-027 (required/validate): double slash // after type is not significant. Roundtrip a canonical input to canonical output.
+    check_validate_ok("pkg:maven/org.apache.commons/io", "pkg:maven/org.apache.commons/io")?
+    // maven-028 (required/build): double slash // after type is not significant
+    check_build_ok("maven", move .Some("org.apache.commons"), "io", move .None, move Vec.new<(str, str)>(), move .None, "pkg:maven/org.apache.commons/io")?
+    // maven-029 (recommended/validate): slash /// after type is not significant. Roundtrip an input purl to canonical.
+    check_validate_ok("pkg:///maven/org.apache.commons/io", "pkg:maven/org.apache.commons/io")?
+    // maven-030 (required/parse): slash /// after type is not significant
+    check_parse_ok("pkg:///maven/org.apache.commons/io", "maven", .Some("org.apache.commons"), "io", .None, Vec.new<(str, str)>(), .None)?
+    // maven-031 (required/validate): slash /// after type is not significant. Roundtrip a canonical input to canonical output.
+    check_validate_ok("pkg:maven/org.apache.commons/io", "pkg:maven/org.apache.commons/io")?
+    // maven-032 (required/build): slash /// after type is not significant
+    check_build_ok("maven", move .Some("org.apache.commons"), "io", move .None, move Vec.new<(str, str)>(), move .None, "pkg:maven/org.apache.commons/io")?
+    // maven-033 (recommended/validate): valid maven purl with case sensitive namespace and name. Roundtrip an input purl to canonical.
+    check_validate_ok("pkg:maven/HTTPClient/HTTPClient@0.3-3", "pkg:maven/HTTPClient/HTTPClient@0.3-3")?
+    // maven-034 (required/parse): valid maven purl with case sensitive namespace and name
+    check_parse_ok("pkg:maven/HTTPClient/HTTPClient@0.3-3", "maven", .Some("HTTPClient"), "HTTPClient", .Some("0.3-3"), Vec.new<(str, str)>(), .None)?
+    // maven-035 (required/validate): valid maven purl with case sensitive namespace and name. Roundtrip a canonical input to canonical output.
+    check_validate_ok("pkg:maven/HTTPClient/HTTPClient@0.3-3", "pkg:maven/HTTPClient/HTTPClient@0.3-3")?
+    // maven-036 (required/build): valid maven purl with case sensitive namespace and name
+    check_build_ok("maven", move .Some("HTTPClient"), "HTTPClient", move .Some("0.3-3"), move Vec.new<(str, str)>(), move .None, "pkg:maven/HTTPClient/HTTPClient@0.3-3")?
+    // maven-037 (recommended/validate): valid maven purl containing a space in the version and qualifier. Roundtrip an input purl to canonical.
+    check_validate_ok("pkg:maven/mygroup/myartifact@1.0.0%20Final?mykey=my%20value", "pkg:maven/mygroup/myartifact@1.0.0%20Final?mykey=my%20value")?
+    // maven-038 (required/parse): valid maven purl containing a space in the version and qualifier
+    check_parse_ok("pkg:maven/mygroup/myartifact@1.0.0%20Final?mykey=my%20value", "maven", .Some("mygroup"), "myartifact", .Some("1.0.0 Final"), [("mykey", "my value")], .None)?
+    // maven-039 (required/validate): valid maven purl containing a space in the version and qualifier. Roundtrip a canonical input to canonical output.
+    check_validate_ok("pkg:maven/mygroup/myartifact@1.0.0%20Final?mykey=my%20value", "pkg:maven/mygroup/myartifact@1.0.0%20Final?mykey=my%20value")?
+    // maven-040 (required/build): valid maven purl containing a space in the version and qualifier
+    check_build_ok("maven", move .Some("mygroup"), "myartifact", move .Some("1.0.0 Final"), move [("mykey", "my value")], move .None, "pkg:maven/mygroup/myartifact@1.0.0%20Final?mykey=my%20value")?
+    // maven-041 (required/parse): Parse test for PURL type: maven
+    check_parse_ok("pkg:maven/org.apache.xmlgraphics/batik-anim@1.9.1", "maven", .Some("org.apache.xmlgraphics"), "batik-anim", .Some("1.9.1"), Vec.new<(str, str)>(), .None)?
+    // maven-042 (required/validate): Roundtrip test for PURL type: maven
+    check_validate_ok("pkg:maven/org.apache.xmlgraphics/batik-anim@1.9.1", "pkg:maven/org.apache.xmlgraphics/batik-anim@1.9.1")?
+    // maven-043 (required/build): Build test  for PURL type: maven
+    check_build_ok("maven", move .Some("org.apache.xmlgraphics"), "batik-anim", move .Some("1.9.1"), move Vec.new<(str, str)>(), move .None, "pkg:maven/org.apache.xmlgraphics/batik-anim@1.9.1")?
+    // maven-044 (required/parse): Parse test for PURL type: maven
+    check_parse_ok("pkg:maven/org.apache.xmlgraphics/batik-anim@1.9.1?type=pom", "maven", .Some("org.apache.xmlgraphics"), "batik-anim", .Some("1.9.1"), [("type", "pom")], .None)?
+    // maven-045 (required/validate): Roundtrip test for PURL type: maven
+    check_validate_ok("pkg:maven/org.apache.xmlgraphics/batik-anim@1.9.1?type=pom", "pkg:maven/org.apache.xmlgraphics/batik-anim@1.9.1?type=pom")?
+    // maven-046 (required/build): Build test  for PURL type: maven
+    check_build_ok("maven", move .Some("org.apache.xmlgraphics"), "batik-anim", move .Some("1.9.1"), move [("type", "pom")], move .None, "pkg:maven/org.apache.xmlgraphics/batik-anim@1.9.1?type=pom")?
+    // maven-047 (required/parse): Parse test for PURL type: maven
+    check_parse_ok("pkg:maven/org.apache.xmlgraphics/batik-anim@1.9.1?classifier=sources", "maven", .Some("org.apache.xmlgraphics"), "batik-anim", .Some("1.9.1"), [("classifier", "sources")], .None)?
+    // maven-048 (required/validate): Roundtrip test for PURL type: maven
+    check_validate_ok("pkg:maven/org.apache.xmlgraphics/batik-anim@1.9.1?classifier=sources", "pkg:maven/org.apache.xmlgraphics/batik-anim@1.9.1?classifier=sources")?
+    // maven-049 (required/build): Build test  for PURL type: maven
+    check_build_ok("maven", move .Some("org.apache.xmlgraphics"), "batik-anim", move .Some("1.9.1"), move [("classifier", "sources")], move .None, "pkg:maven/org.apache.xmlgraphics/batik-anim@1.9.1?classifier=sources")?
+    // maven-050 (required/parse): Parse test for PURL type: maven
+    check_parse_ok("pkg:maven/org.apache.xmlgraphics/batik-anim@1.9.1?type=zip&classifier=dist", "maven", .Some("org.apache.xmlgraphics"), "batik-anim", .Some("1.9.1"), [("classifier", "dist"), ("type", "zip")], .None)?
+    // maven-051 (required/validate): Roundtrip test for PURL type: maven
+    check_validate_ok("pkg:maven/org.apache.xmlgraphics/batik-anim@1.9.1?type=zip&classifier=dist", "pkg:maven/org.apache.xmlgraphics/batik-anim@1.9.1?classifier=dist&type=zip")?
+    // maven-052 (required/build): Build test  for PURL type: maven
+    check_build_ok("maven", move .Some("org.apache.xmlgraphics"), "batik-anim", move .Some("1.9.1"), move [("classifier", "dist"), ("type", "zip")], move .None, "pkg:maven/org.apache.xmlgraphics/batik-anim@1.9.1?classifier=dist&type=zip")?
+    // maven-053 (required/parse): Parse test for PURL type: maven
+    check_parse_ok("pkg:maven/net.sf.jacob-projec/jacob@1.14.3?classifier=x86&type=dll", "maven", .Some("net.sf.jacob-projec"), "jacob", .Some("1.14.3"), [("classifier", "x86"), ("type", "dll")], .None)?
+    // maven-054 (required/validate): Roundtrip test for PURL type: maven
+    check_validate_ok("pkg:maven/net.sf.jacob-projec/jacob@1.14.3?classifier=x86&type=dll", "pkg:maven/net.sf.jacob-projec/jacob@1.14.3?classifier=x86&type=dll")?
+    // maven-055 (required/build): Build test  for PURL type: maven
+    check_build_ok("maven", move .Some("net.sf.jacob-projec"), "jacob", move .Some("1.14.3"), move [("classifier", "x86"), ("type", "dll")], move .None, "pkg:maven/net.sf.jacob-projec/jacob@1.14.3?classifier=x86&type=dll")?
+    // maven-056 (required/parse): Parse test for PURL type: maven
+    check_parse_ok("pkg:maven/net.sf.jacob-projec/jacob@1.14.3?classifier=x64&type=dll", "maven", .Some("net.sf.jacob-projec"), "jacob", .Some("1.14.3"), [("classifier", "x64"), ("type", "dll")], .None)?
+    // maven-057 (required/validate): Roundtrip test for PURL type: maven
+    check_validate_ok("pkg:maven/net.sf.jacob-projec/jacob@1.14.3?classifier=x64&type=dll", "pkg:maven/net.sf.jacob-projec/jacob@1.14.3?classifier=x64&type=dll")?
+    // maven-058 (required/build): Build test  for PURL type: maven
+    check_build_ok("maven", move .Some("net.sf.jacob-projec"), "jacob", move .Some("1.14.3"), move [("classifier", "x64"), ("type", "dll")], move .None, "pkg:maven/net.sf.jacob-projec/jacob@1.14.3?classifier=x64&type=dll")?
+    // maven-059 (required/parse): Parse test for PURL type: maven
+    check_parse_ok("pkg:maven/groovy/groovy@1.0?repository_url=https://maven.google.com", "maven", .Some("groovy"), "groovy", .Some("1.0"), [("repository_url", "https://maven.google.com")], .None)?
+    // maven-060 (required/validate): Roundtrip test for PURL type: maven
+    check_validate_ok("pkg:maven/groovy/groovy@1.0?repository_url=https://maven.google.com", "pkg:maven/groovy/groovy@1.0?repository_url=https:%2F%2Fmaven.google.com")?
+    // maven-061 (required/build): Build test  for PURL type: maven
+    check_build_ok("maven", move .Some("groovy"), "groovy", move .Some("1.0"), move [("repository_url", "https://maven.google.com")], move .None, "pkg:maven/groovy/groovy@1.0?repository_url=https:%2F%2Fmaven.google.com")?
+}
+
+test "purl-spec official: mlflow-test (18 cases)" {
+    // mlflow-001 (recommended/validate): MLflow model tracked in Azure Databricks (case insensitive). Roundtrip an input purl to canonical.
+    check_validate_ok("pkg:mlflow/CreditFraud@3?repository_url=https://adb-5245952564735461.0.azuredatabricks.net/api/2.0/mlflow", "pkg:mlflow/creditfraud@3?repository_url=https:%2F%2Fadb-5245952564735461.0.azuredatabricks.net%2Fapi%2F2.0%2Fmlflow")?
+    // mlflow-002 (required/parse): MLflow model tracked in Azure Databricks (case insensitive)
+    check_parse_ok("pkg:mlflow/CreditFraud@3?repository_url=https://adb-5245952564735461.0.azuredatabricks.net/api/2.0/mlflow", "mlflow", .None, "creditfraud", .Some("3"), [("repository_url", "https://adb-5245952564735461.0.azuredatabricks.net/api/2.0/mlflow")], .None)?
+    // mlflow-003 (required/validate): MLflow model tracked in Azure Databricks (case insensitive). Roundtrip a canonical input to canonical output.
+    check_validate_ok("pkg:mlflow/creditfraud@3?repository_url=https://adb-5245952564735461.0.azuredatabricks.net/api/2.0/mlflow", "pkg:mlflow/creditfraud@3?repository_url=https:%2F%2Fadb-5245952564735461.0.azuredatabricks.net%2Fapi%2F2.0%2Fmlflow")?
+    // mlflow-004 (required/build): MLflow model tracked in Azure Databricks (case insensitive)
+    check_build_ok("mlflow", move .None, "creditfraud", move .Some("3"), move [("repository_url", "https://adb-5245952564735461.0.azuredatabricks.net/api/2.0/mlflow")], move .None, "pkg:mlflow/creditfraud@3?repository_url=https:%2F%2Fadb-5245952564735461.0.azuredatabricks.net%2Fapi%2F2.0%2Fmlflow")?
+    // mlflow-005 (recommended/validate): MLflow model tracked in Azure ML (case sensitive). Roundtrip an input purl to canonical.
+    check_validate_ok("pkg:mlflow/CreditFraud@3?repository_url=https://westus2.api.azureml.ms/mlflow/v1.0/subscriptions/a50f2011-fab8-4164-af23-c62881ef8c95/resourceGroups/TestResourceGroup/providers/Microsoft.MachineLearningServices/workspaces/TestWorkspace", "pkg:mlflow/CreditFraud@3?repository_url=https:%2F%2Fwestus2.api.azureml.ms%2Fmlflow%2Fv1.0%2Fsubscriptions%2Fa50f2011-fab8-4164-af23-c62881ef8c95%2FresourceGroups%2FTestResourceGroup%2Fproviders%2FMicrosoft.MachineLearningServices%2Fworkspaces%2FTestWorkspace")?
+    // mlflow-006 (required/parse): MLflow model tracked in Azure ML (case sensitive)
+    check_parse_ok("pkg:mlflow/CreditFraud@3?repository_url=https://westus2.api.azureml.ms/mlflow/v1.0/subscriptions/a50f2011-fab8-4164-af23-c62881ef8c95/resourceGroups/TestResourceGroup/providers/Microsoft.MachineLearningServices/workspaces/TestWorkspace", "mlflow", .None, "CreditFraud", .Some("3"), [("repository_url", "https://westus2.api.azureml.ms/mlflow/v1.0/subscriptions/a50f2011-fab8-4164-af23-c62881ef8c95/resourceGroups/TestResourceGroup/providers/Microsoft.MachineLearningServices/workspaces/TestWorkspace")], .None)?
+    // mlflow-007 (required/validate): MLflow model tracked in Azure ML (case sensitive). Roundtrip a canonical input to canonical output.
+    check_validate_ok("pkg:mlflow/CreditFraud@3?repository_url=https://westus2.api.azureml.ms/mlflow/v1.0/subscriptions/a50f2011-fab8-4164-af23-c62881ef8c95/resourceGroups/TestResourceGroup/providers/Microsoft.MachineLearningServices/workspaces/TestWorkspace", "pkg:mlflow/CreditFraud@3?repository_url=https:%2F%2Fwestus2.api.azureml.ms%2Fmlflow%2Fv1.0%2Fsubscriptions%2Fa50f2011-fab8-4164-af23-c62881ef8c95%2FresourceGroups%2FTestResourceGroup%2Fproviders%2FMicrosoft.MachineLearningServices%2Fworkspaces%2FTestWorkspace")?
+    // mlflow-008 (required/build): MLflow model tracked in Azure ML (case sensitive)
+    check_build_ok("mlflow", move .None, "CreditFraud", move .Some("3"), move [("repository_url", "https://westus2.api.azureml.ms/mlflow/v1.0/subscriptions/a50f2011-fab8-4164-af23-c62881ef8c95/resourceGroups/TestResourceGroup/providers/Microsoft.MachineLearningServices/workspaces/TestWorkspace")], move .None, "pkg:mlflow/CreditFraud@3?repository_url=https:%2F%2Fwestus2.api.azureml.ms%2Fmlflow%2Fv1.0%2Fsubscriptions%2Fa50f2011-fab8-4164-af23-c62881ef8c95%2FresourceGroups%2FTestResourceGroup%2Fproviders%2FMicrosoft.MachineLearningServices%2Fworkspaces%2FTestWorkspace")?
+    // mlflow-009 (recommended/validate): MLflow model with unique identifiers. Roundtrip an input purl to canonical.
+    check_validate_ok("pkg:mlflow/trafficsigns@10?model_uuid=36233173b22f4c89b451f1228d700d49&run_id=410a3121-2709-4f88-98dd-dba0ef056b0a&repository_url=https://adb-5245952564735461.0.azuredatabricks.net/api/2.0/mlflow", "pkg:mlflow/trafficsigns@10?model_uuid=36233173b22f4c89b451f1228d700d49&repository_url=https:%2F%2Fadb-5245952564735461.0.azuredatabricks.net%2Fapi%2F2.0%2Fmlflow&run_id=410a3121-2709-4f88-98dd-dba0ef056b0a")?
+    // mlflow-010 (required/parse): MLflow model with unique identifiers
+    check_parse_ok("pkg:mlflow/trafficsigns@10?model_uuid=36233173b22f4c89b451f1228d700d49&run_id=410a3121-2709-4f88-98dd-dba0ef056b0a&repository_url=https://adb-5245952564735461.0.azuredatabricks.net/api/2.0/mlflow", "mlflow", .None, "trafficsigns", .Some("10"), [("model_uuid", "36233173b22f4c89b451f1228d700d49"), ("repository_url", "https://adb-5245952564735461.0.azuredatabricks.net/api/2.0/mlflow"), ("run_id", "410a3121-2709-4f88-98dd-dba0ef056b0a")], .None)?
+    // mlflow-011 (required/validate): MLflow model with unique identifiers. Roundtrip a canonical input to canonical output.
+    check_validate_ok("pkg:mlflow/trafficsigns@10?model_uuid=36233173b22f4c89b451f1228d700d49&repository_url=https://adb-5245952564735461.0.azuredatabricks.net/api/2.0/mlflow&run_id=410a3121-2709-4f88-98dd-dba0ef056b0a", "pkg:mlflow/trafficsigns@10?model_uuid=36233173b22f4c89b451f1228d700d49&repository_url=https:%2F%2Fadb-5245952564735461.0.azuredatabricks.net%2Fapi%2F2.0%2Fmlflow&run_id=410a3121-2709-4f88-98dd-dba0ef056b0a")?
+    // mlflow-012 (required/build): MLflow model with unique identifiers
+    check_build_ok("mlflow", move .None, "trafficsigns", move .Some("10"), move [("model_uuid", "36233173b22f4c89b451f1228d700d49"), ("run_id", "410a3121-2709-4f88-98dd-dba0ef056b0a"), ("repository_url", "https://adb-5245952564735461.0.azuredatabricks.net/api/2.0/mlflow")], move .None, "pkg:mlflow/trafficsigns@10?model_uuid=36233173b22f4c89b451f1228d700d49&repository_url=https:%2F%2Fadb-5245952564735461.0.azuredatabricks.net%2Fapi%2F2.0%2Fmlflow&run_id=410a3121-2709-4f88-98dd-dba0ef056b0a")?
+    // mlflow-013 (required/parse): Parse test for PURL type: mlflow
+    check_parse_ok("pkg:mlflow/creditfraud@3?repository_url=https://westus2.api.azureml.ms/mlflow/v1.0/subscriptions/a50f2011-fab8-4164-af23-c62881ef8c95/resourceGroups/TestResourceGroup/providers/Microsoft.MachineLearningServices/workspaces/TestWorkspace", "mlflow", .None, "creditfraud", .Some("3"), [("repository_url", "https://westus2.api.azureml.ms/mlflow/v1.0/subscriptions/a50f2011-fab8-4164-af23-c62881ef8c95/resourceGroups/TestResourceGroup/providers/Microsoft.MachineLearningServices/workspaces/TestWorkspace")], .None)?
+    // mlflow-014 (required/validate): Roundtrip test for PURL type: mlflow
+    check_validate_ok("pkg:mlflow/creditfraud@3?repository_url=https://westus2.api.azureml.ms/mlflow/v1.0/subscriptions/a50f2011-fab8-4164-af23-c62881ef8c95/resourceGroups/TestResourceGroup/providers/Microsoft.MachineLearningServices/workspaces/TestWorkspace", "pkg:mlflow/creditfraud@3?repository_url=https:%2F%2Fwestus2.api.azureml.ms%2Fmlflow%2Fv1.0%2Fsubscriptions%2Fa50f2011-fab8-4164-af23-c62881ef8c95%2FresourceGroups%2FTestResourceGroup%2Fproviders%2FMicrosoft.MachineLearningServices%2Fworkspaces%2FTestWorkspace")?
+    // mlflow-015 (required/build): Build test  for PURL type: mlflow
+    check_build_ok("mlflow", move .None, "creditfraud", move .Some("3"), move [("repository_url", "https://westus2.api.azureml.ms/mlflow/v1.0/subscriptions/a50f2011-fab8-4164-af23-c62881ef8c95/resourceGroups/TestResourceGroup/providers/Microsoft.MachineLearningServices/workspaces/TestWorkspace")], move .None, "pkg:mlflow/creditfraud@3?repository_url=https:%2F%2Fwestus2.api.azureml.ms%2Fmlflow%2Fv1.0%2Fsubscriptions%2Fa50f2011-fab8-4164-af23-c62881ef8c95%2FresourceGroups%2FTestResourceGroup%2Fproviders%2FMicrosoft.MachineLearningServices%2Fworkspaces%2FTestWorkspace")?
+    // mlflow-016 (required/parse): Parse test for PURL type: mlflow
+    check_parse_ok("pkg:mlflow/trafficsigns@10?model_uuid=36233173b22f4c89b451f1228d700d49&run_id=410a3121-2709-4f88-98dd-dba0ef056b0a&repository_url=https://adb-5245952564735461.0.azuredatabricks.net/api/2.0/mlflow", "mlflow", .None, "trafficsigns", .Some("10"), [("model_uuid", "36233173b22f4c89b451f1228d700d49"), ("repository_url", "https://adb-5245952564735461.0.azuredatabricks.net/api/2.0/mlflow"), ("run_id", "410a3121-2709-4f88-98dd-dba0ef056b0a")], .None)?
+    // mlflow-017 (required/validate): Roundtrip test for PURL type: mlflow
+    check_validate_ok("pkg:mlflow/trafficsigns@10?model_uuid=36233173b22f4c89b451f1228d700d49&run_id=410a3121-2709-4f88-98dd-dba0ef056b0a&repository_url=https://adb-5245952564735461.0.azuredatabricks.net/api/2.0/mlflow", "pkg:mlflow/trafficsigns@10?model_uuid=36233173b22f4c89b451f1228d700d49&repository_url=https:%2F%2Fadb-5245952564735461.0.azuredatabricks.net%2Fapi%2F2.0%2Fmlflow&run_id=410a3121-2709-4f88-98dd-dba0ef056b0a")?
+    // mlflow-018 (required/build): Build test for PURL type: mlflow
+    check_build_ok("mlflow", move .None, "trafficsigns", move .Some("10"), move [("model_uuid", "36233173b22f4c89b451f1228d700d49"), ("repository_url", "https://adb-5245952564735461.0.azuredatabricks.net/api/2.0/mlflow"), ("run_id", "410a3121-2709-4f88-98dd-dba0ef056b0a")], move .None, "pkg:mlflow/trafficsigns@10?model_uuid=36233173b22f4c89b451f1228d700d49&repository_url=https:%2F%2Fadb-5245952564735461.0.azuredatabricks.net%2Fapi%2F2.0%2Fmlflow&run_id=410a3121-2709-4f88-98dd-dba0ef056b0a")?
+}
+
+test "purl-spec official: nix-test (17 cases)" {
+    // nix-001 (required/validate): Validate nix PURL
+    check_validate_ok("pkg:nix/nixpkgs/haskellPackages._3d-graphics-examples@0.0.0.2", "pkg:nix/nixpkgs/haskellPackages._3d-graphics-examples@0.0.0.2")?
+    // nix-002 (required/parse): Parse nix PURL
+    check_parse_ok("pkg:nix/nixpkgs/haskellPackages._3d-graphics-examples@0.0.0.2", "nix", .Some("nixpkgs"), "haskellPackages._3d-graphics-examples", .Some("0.0.0.2"), Vec.new<(str, str)>(), .None)?
+    // nix-003 (required/build): Build nix PURL
+    check_build_ok("nix", move .Some("nixpkgs"), "haskellPackages._3d-graphics-examples", move .Some("0.0.0.2"), move Vec.new<(str, str)>(), move .None, "pkg:nix/nixpkgs/haskellPackages._3d-graphics-examples@0.0.0.2")?
+    // nix-004 (required/parse): Parse test for PURL type: nix
+    check_parse_ok("pkg:nix/nixpkgs/imlib2@1.12.6?commit=ea04e1fdd523987348c468e8cb53cc36c575d629", "nix", .Some("nixpkgs"), "imlib2", .Some("1.12.6"), [("commit", "ea04e1fdd523987348c468e8cb53cc36c575d629")], .None)?
+    // nix-005 (required/validate): Validate test for PURL type: nix
+    check_validate_ok("pkg:nix/nixpkgs/imlib2@1.12.6?commit=ea04e1fdd523987348c468e8cb53cc36c575d629", "pkg:nix/nixpkgs/imlib2@1.12.6?commit=ea04e1fdd523987348c468e8cb53cc36c575d629")?
+    // nix-006 (required/build): Build test for PURL type: nix
+    check_build_ok("nix", move .Some("nixpkgs"), "imlib2", move .Some("1.12.6"), move [("commit", "ea04e1fdd523987348c468e8cb53cc36c575d629")], move .None, "pkg:nix/nixpkgs/imlib2@1.12.6?commit=ea04e1fdd523987348c468e8cb53cc36c575d629")?
+    // nix-007 (required/parse): valid nix purl without version
+    check_parse_ok("pkg:nix/nixpkgs/zthrottle", "nix", .Some("nixpkgs"), "zthrottle", .None, Vec.new<(str, str)>(), .None)?
+    // nix-008 (required/build): Build test for PURL type: nix, with system and output
+    check_build_ok("nix", move .Some("nixpkgs"), "imlib2", move .Some("1.12.6"), move [("commit", "ea04e1fdd523987348c468e8cb53cc36c575d629"), ("output", "dev"), ("system", "x86_64-linux")], move .None, "pkg:nix/nixpkgs/imlib2@1.12.6?commit=ea04e1fdd523987348c468e8cb53cc36c575d629&output=dev&system=x86_64-linux")?
+    // nix-009 (required/parse): Parse test for PURL type: nix, with system and output
+    check_parse_ok("pkg:nix/nixpkgs/imlib2@1.12.6?commit=ea04e1fdd523987348c468e8cb53cc36c575d629&output=dev&system=x86_64-linux", "nix", .Some("nixpkgs"), "imlib2", .Some("1.12.6"), [("commit", "ea04e1fdd523987348c468e8cb53cc36c575d629"), ("output", "dev"), ("system", "x86_64-linux")], .None)?
+    // nix-010 (required/validate): Validate test for PURL type: nix, with system and output
+    check_validate_ok("pkg:nix/nixpkgs/imlib2@1.12.6?commit=ea04e1fdd523987348c468e8cb53cc36c575d629&output=dev&system=x86_64-linux", "pkg:nix/nixpkgs/imlib2@1.12.6?commit=ea04e1fdd523987348c468e8cb53cc36c575d629&output=dev&system=x86_64-linux")?
+    // nix-011 (required/parse): Parse test for PURL type: nix, with system, output and flakeref
+    check_parse_ok("pkg:nix/hyprland/hyprland?flakeref=github:hyprwm%2FHyprland&output=out&system=x86_64-linux", "nix", .Some("hyprland"), "hyprland", .None, [("flakeref", "github:hyprwm/Hyprland"), ("output", "out"), ("system", "x86_64-linux")], .None)?
+    // nix-012 (required/validate): Validate test for PURL type: nix, with system, output and flakeref
+    check_validate_ok("pkg:nix/hyprland/hyprland?flakeref=github:hyprwm%2FHyprland&output=out&system=x86_64-linux", "pkg:nix/hyprland/hyprland?flakeref=github:hyprwm%2FHyprland&output=out&system=x86_64-linux")?
+    // nix-013 (required/build): Build test for PURL type: nix, with system, output and flakeref
+    check_build_ok("nix", move .Some("hyprland"), "hyprland", move .None, move [("flakeref", "github:hyprwm/Hyprland"), ("output", "out"), ("system", "x86_64-linux")], move .None, "pkg:nix/hyprland/hyprland?flakeref=github:hyprwm%2FHyprland&output=out&system=x86_64-linux")?
+    // nix-014 (required/parse): nix failed to parse: missing namespace
+    check_parse_fail("pkg:nix/haskellPackages._3d-graphics-examples@0.0.0.2")
+    // nix-015 (required/build): nix failed to build: missing namespace
+    check_build_fail("nix", move .None, "haskellPackages._3d-graphics-examples", move .Some("0.0.0.2"), move Vec.new<(str, str)>(), move .None)
+    // nix-016 (required/parse): Parse test for PURL type: nix - namespace case insensitive
+    check_parse_ok("pkg:nix/niXPkgs/haskellPackages._3d-graphics-examples@0.0.0.2", "nix", .Some("nixpkgs"), "haskellPackages._3d-graphics-examples", .Some("0.0.0.2"), Vec.new<(str, str)>(), .None)?
+    // nix-017 (required/build): Build test for PURL type: nix - namespace case insensitive
+    check_build_ok("nix", move .Some("NIxpkgs"), "imlib2", move .Some("1.12.6"), move [("commit", "ea04e1fdd523987348c468e8cb53cc36c575d629")], move .None, "pkg:nix/nixpkgs/imlib2@1.12.6?commit=ea04e1fdd523987348c468e8cb53cc36c575d629")?
+}
+
+test "purl-spec official: npm-test (17 cases)" {
+    // npm-001 (recommended/validate): npm can be scoped. Roundtrip an input purl to canonical.
+    check_validate_ok("pkg:npm/%40angular/animation@12.3.1", "pkg:npm/%40angular/animation@12.3.1")?
+    // npm-002 (required/parse): npm can be scoped
+    check_parse_ok("pkg:npm/%40angular/animation@12.3.1", "npm", .Some("@angular"), "animation", .Some("12.3.1"), Vec.new<(str, str)>(), .None)?
+    // npm-003 (required/validate): npm can be scoped. Roundtrip a canonical input to canonical output.
+    check_validate_ok("pkg:npm/%40angular/animation@12.3.1", "pkg:npm/%40angular/animation@12.3.1")?
+    // npm-004 (required/build): npm can be scoped
+    check_build_ok("npm", move .Some("@angular"), "animation", move .Some("12.3.1"), move Vec.new<(str, str)>(), move .None, "pkg:npm/%40angular/animation@12.3.1")?
+    // npm-005 (required/parse): Parse test for PURL type: npm
+    check_parse_ok("pkg:npm/foobar@12.3.1", "npm", .None, "foobar", .Some("12.3.1"), Vec.new<(str, str)>(), .None)?
+    // npm-006 (required/validate): Roundtrip test for PURL type: npm
+    check_validate_ok("pkg:npm/foobar@12.3.1", "pkg:npm/foobar@12.3.1")?
+    // npm-007 (required/build): Build test  for PURL type: npm
+    check_build_ok("npm", move .None, "foobar", move .Some("12.3.1"), move Vec.new<(str, str)>(), move .None, "pkg:npm/foobar@12.3.1")?
+    // npm-008 (required/parse): Parse test for PURL type: npm
+    check_parse_ok("pkg:npm/%40angular/animation@12.3.1", "npm", .Some("@angular"), "animation", .Some("12.3.1"), Vec.new<(str, str)>(), .None)?
+    // npm-009 (required/validate): Roundtrip test for PURL type: npm
+    check_validate_ok("pkg:npm/%40angular/animation@12.3.1", "pkg:npm/%40angular/animation@12.3.1")?
+    // npm-010 (required/build): Build test  for PURL type: npm
+    check_build_ok("npm", move .Some("@angular"), "animation", move .Some("12.3.1"), move Vec.new<(str, str)>(), move .None, "pkg:npm/%40angular/animation@12.3.1")?
+    // npm-011 (required/parse): Parse test for PURL type: npm
+    check_parse_ok("pkg:npm/mypackage@12.4.5?vcs_url=git://host.com/path/to/repo.git%404345abcd34343", "npm", .None, "mypackage", .Some("12.4.5"), [("vcs_url", "git://host.com/path/to/repo.git@4345abcd34343")], .None)?
+    // npm-012 (required/validate): Roundtrip test for PURL type: npm
+    check_validate_ok("pkg:npm/mypackage@12.4.5?vcs_url=git://host.com/path/to/repo.git%404345abcd34343", "pkg:npm/mypackage@12.4.5?vcs_url=git:%2F%2Fhost.com%2Fpath%2Fto%2Frepo.git%404345abcd34343")?
+    // npm-013 (required/build): Build test for PURL type: npm
+    check_build_ok("npm", move .None, "mypackage", move .Some("12.4.5"), move [("vcs_url", "git://host.com/path/to/repo.git@4345abcd34343")], move .None, "pkg:npm/mypackage@12.4.5?vcs_url=git:%2F%2Fhost.com%2Fpath%2Fto%2Frepo.git%404345abcd34343")?
+    // npm-014 (recommended/validate): valid npm purl without version and with subpath, scope unencoded
+    check_validate_ok("pkg:npm/@babel/core#/googleapis/api/annotations/", "pkg:npm/%40babel/core#googleapis/api/annotations")?
+    // npm-015 (recommended/parse): valid npm purl without version and with subpath, scope unencoded
+    check_parse_ok("pkg:npm/@babel/core#/googleapis/api/annotations/", "npm", .Some("@babel"), "core", .None, Vec.new<(str, str)>(), .Some("googleapis/api/annotations"))?
+    // npm-016 (required/parse): valid npm purl without version and with subpath, scope unencoded
+    check_parse_ok("pkg:npm/%40babel/core#/googleapis/api/annotations/", "npm", .Some("@babel"), "core", .None, Vec.new<(str, str)>(), .Some("googleapis/api/annotations"))?
+    // npm-017 (required/validate): valid npm purl without namespace and with subpath
+    check_validate_ok("pkg:npm/core@2.0.1#/googleapis/api/annotations/", "pkg:npm/core@2.0.1#googleapis/api/annotations")?
+}
+
+test "purl-spec official: nuget-test (7 cases)" {
+    // nuget-001 (recommended/validate): nuget names are case sensitive. Roundtrip an input purl to canonical.
+    check_validate_ok("pkg:Nuget/EnterpriseLibrary.Common@6.0.1304", "pkg:nuget/EnterpriseLibrary.Common@6.0.1304")?
+    // nuget-002 (required/parse): nuget names are case sensitive
+    check_parse_ok("pkg:Nuget/EnterpriseLibrary.Common@6.0.1304", "nuget", .None, "EnterpriseLibrary.Common", .Some("6.0.1304"), Vec.new<(str, str)>(), .None)?
+    // nuget-003 (required/validate): nuget names are case sensitive. Roundtrip a canonical input to canonical output.
+    check_validate_ok("pkg:nuget/EnterpriseLibrary.Common@6.0.1304", "pkg:nuget/EnterpriseLibrary.Common@6.0.1304")?
+    // nuget-004 (required/build): nuget names are case sensitive
+    check_build_ok("nuget", move .None, "EnterpriseLibrary.Common", move .Some("6.0.1304"), move Vec.new<(str, str)>(), move .None, "pkg:nuget/EnterpriseLibrary.Common@6.0.1304")?
+    // nuget-005 (required/parse): Parse test for PURL type: nuget
+    check_parse_ok("pkg:nuget/EnterpriseLibrary.Common@6.0.1304", "nuget", .None, "EnterpriseLibrary.Common", .Some("6.0.1304"), Vec.new<(str, str)>(), .None)?
+    // nuget-006 (required/validate): Roundtrip test for PURL type: nuget
+    check_validate_ok("pkg:nuget/EnterpriseLibrary.Common@6.0.1304", "pkg:nuget/EnterpriseLibrary.Common@6.0.1304")?
+    // nuget-007 (required/build): Build test  for PURL type: nuget
+    check_build_ok("nuget", move .None, "EnterpriseLibrary.Common", move .Some("6.0.1304"), move Vec.new<(str, str)>(), move .None, "pkg:nuget/EnterpriseLibrary.Common@6.0.1304")?
+}
+
+test "purl-spec official: oci-test (12 cases)" {
+    // oci-001 (recommended/parse): Parse test for PURL type: oci
+    check_parse_ok("pkg:oci/debian@sha256%3A244fd47e07d10?repository_url=docker.io/library/debian&arch=amd64&tag=latest", "oci", .None, "debian", .Some("sha256:244fd47e07d10"), [("arch", "amd64"), ("repository_url", "docker.io/library/debian"), ("tag", "latest")], .None)?
+    // oci-002 (recommended/validate): Roundtrip test for PURL type: oci
+    check_validate_ok("pkg:oci/debian@sha256%3A244fd47e07d10?repository_url=docker.io/library/debian&arch=amd64&tag=latest", "pkg:oci/debian@sha256:244fd47e07d10?arch=amd64&repository_url=docker.io%2Flibrary%2Fdebian&tag=latest")?
+    // oci-003 (required/build): Build test for PURL type: oci
+    check_build_ok("oci", move .None, "debian", move .Some("sha256:244fd47e07d10"), move [("arch", "amd64"), ("repository_url", "docker.io/library/debian"), ("tag", "latest")], move .None, "pkg:oci/debian@sha256:244fd47e07d10?arch=amd64&repository_url=docker.io%2Flibrary%2Fdebian&tag=latest")?
+    // oci-004 (recommended/parse): Parse test for PURL type: oci
+    check_parse_ok("pkg:oci/debian@sha256%3A244fd47e07d10?repository_url=ghcr.io/debian&tag=bullseye", "oci", .None, "debian", .Some("sha256:244fd47e07d10"), [("repository_url", "ghcr.io/debian"), ("tag", "bullseye")], .None)?
+    // oci-005 (recommended/validate): Roundtrip test for PURL type: oci
+    check_validate_ok("pkg:oci/debian@sha256%3A244fd47e07d10?repository_url=ghcr.io/debian&tag=bullseye", "pkg:oci/debian@sha256:244fd47e07d10?repository_url=ghcr.io%2Fdebian&tag=bullseye")?
+    // oci-006 (recommended/build): Build test for PURL type: oci
+    check_build_ok("oci", move .None, "debian", move .Some("sha256:244fd47e07d10"), move [("repository_url", "ghcr.io/debian"), ("tag", "bullseye")], move .None, "pkg:oci/debian@sha256:244fd47e07d10?repository_url=ghcr.io%2Fdebian&tag=bullseye")?
+    // oci-007 (recommended/parse): Parse test for PURL type: oci
+    check_parse_ok("pkg:oci/static@sha256%3A244fd47e07d10?repository_url=gcr.io/distroless/static&tag=latest", "oci", .None, "static", .Some("sha256:244fd47e07d10"), [("repository_url", "gcr.io/distroless/static"), ("tag", "latest")], .None)?
+    // oci-008 (recommended/validate): Roundtrip test for PURL type: oci
+    check_validate_ok("pkg:oci/static@sha256%3A244fd47e07d10?repository_url=gcr.io/distroless/static&tag=latest", "pkg:oci/static@sha256:244fd47e07d10?repository_url=gcr.io%2Fdistroless%2Fstatic&tag=latest")?
+    // oci-009 (required/build): Build test  for PURL type: oci
+    check_build_ok("oci", move .None, "static", move .Some("sha256:244fd47e07d10"), move [("repository_url", "gcr.io/distroless/static"), ("tag", "latest")], move .None, "pkg:oci/static@sha256:244fd47e07d10?repository_url=gcr.io%2Fdistroless%2Fstatic&tag=latest")?
+    // oci-010 (recommended/parse): Parse test for PURL type: oci
+    check_parse_ok("pkg:oci/hello-wasm@sha256%3A244fd47e07d10?tag=v1", "oci", .None, "hello-wasm", .Some("sha256:244fd47e07d10"), [("tag", "v1")], .None)?
+    // oci-011 (recommended/validate): Roundtrip test for PURL type: oci
+    check_validate_ok("pkg:oci/hello-wasm@sha256%3A244fd47e07d10?tag=v1", "pkg:oci/hello-wasm@sha256:244fd47e07d10?tag=v1")?
+    // oci-012 (required/build): Build test  for PURL type: oci
+    check_build_ok("oci", move .None, "hello-wasm", move .Some("sha256:244fd47e07d10"), move [("tag", "v1")], move .None, "pkg:oci/hello-wasm@sha256:244fd47e07d10?tag=v1")?
+}
+
+test "purl-spec official: opam-test (5 cases)" {
+    // opam-001 (recommended/validate): valid opam purl. Roundtrip an input purl to canonical.
+    check_validate_ok("pkg:opam/conex@1.0.0", "pkg:opam/conex@1.0.0")?
+    // opam-002 (required/parse): valid opam purl
+    check_parse_ok("pkg:opam/conex@1.0.0", "opam", .None, "conex", .Some("1.0.0"), Vec.new<(str, str)>(), .None)?
+    // opam-003 (required/validate): valid opam purl. Roundtrip a canonical input to canonical output.
+    check_validate_ok("pkg:opam/conex@1.0.0", "pkg:opam/conex@1.0.0")?
+    // opam-004 (required/build): valid opam purl (name only)
+    check_build_ok("opam", move .None, "conex", move .None, move Vec.new<(str, str)>(), move .None, "pkg:opam/conex")?
+    // opam-005 (required/build): name is always required
+    check_build_fail("opam", move .None, "", move .None, move Vec.new<(str, str)>(), move .None)
+}
+
+test "purl-spec official: otp-test (8 cases)" {
+    // otp-001 (required/parse): Parse test for <class 'type'> PURL
+    check_parse_ok("pkg:otp/asn1@5.4.1?arch=amd64&platform=linux&repository_url=https:%2F%2Fgithub.com%2Ferlang%2Fotp&vcs_url=git%2Bhttps:%2F%2Fgithub.com%2Ferlang%2Fotp.git#src/asn1ct.erl", "otp", .None, "asn1", .Some("5.4.1"), [("arch", "amd64"), ("platform", "linux"), ("repository_url", "https://github.com/erlang/otp"), ("vcs_url", "git+https://github.com/erlang/otp.git")], .Some("src/asn1ct.erl"))?
+    // otp-002 (required/validate): Roundtrip test for <class 'type'> PURL
+    check_validate_ok("pkg:otp/asn1@5.4.1?arch=amd64&platform=linux&repository_url=https://github.com/erlang/otp&vcs_url=git%2Bhttps://github.com/erlang/otp.git#src/asn1ct.erl", "pkg:otp/asn1@5.4.1?arch=amd64&platform=linux&repository_url=https:%2F%2Fgithub.com%2Ferlang%2Fotp&vcs_url=git%2Bhttps:%2F%2Fgithub.com%2Ferlang%2Fotp.git#src/asn1ct.erl")?
+    // otp-003 (required/build): Build test  for <class 'type'> PURL
+    check_build_ok("otp", move .None, "asn1", move .Some("5.4.1"), move [("platform", "linux"), ("arch", "amd64"), ("repository_url", "https://github.com/erlang/otp"), ("vcs_url", "git+https://github.com/erlang/otp.git")], move .Some("src/asn1ct.erl"), "pkg:otp/asn1@5.4.1?arch=amd64&platform=linux&repository_url=https:%2F%2Fgithub.com%2Ferlang%2Fotp&vcs_url=git%2Bhttps:%2F%2Fgithub.com%2Ferlang%2Fotp.git#src/asn1ct.erl")?
+    // otp-004 (required/parse): Parse test for <class 'type'> PURL
+    check_parse_ok("pkg:otp/hex@2.1.1", "otp", .None, "hex", .Some("2.1.1"), Vec.new<(str, str)>(), .None)?
+    // otp-005 (required/validate): Roundtrip test for <class 'type'> PURL
+    check_validate_ok("pkg:otp/hex@2.1.1", "pkg:otp/hex@2.1.1")?
+    // otp-006 (required/build): Build test  for <class 'type'> PURL
+    check_build_ok("otp", move .None, "hex", move .Some("2.1.1"), move Vec.new<(str, str)>(), move .None, "pkg:otp/hex@2.1.1")?
+    // otp-007 (required/parse): Parse test for <class 'type'> PURL
+    check_parse_fail("pkg:otp/namespace/hex@2.1.1")
+    // otp-008 (required/build): Build test  for <class 'type'> PURL
+    check_build_fail("otp", move .Some("namespace"), "hex", move .Some("2.1.1"), move Vec.new<(str, str)>(), move .None)
+}
+
+test "purl-spec official: pub-test (6 cases)" {
+    // pub-001 (required/parse): Parse test for PURL type: pub
+    check_parse_ok("pkg:pub/characters@1.2.0", "pub", .None, "characters", .Some("1.2.0"), Vec.new<(str, str)>(), .None)?
+    // pub-002 (required/validate): Roundtrip test for PURL type: pub
+    check_validate_ok("pkg:pub/characters@1.2.0", "pkg:pub/characters@1.2.0")?
+    // pub-003 (required/build): Build test  for PURL type: pub
+    check_build_ok("pub", move .None, "characters", move .Some("1.2.0"), move Vec.new<(str, str)>(), move .None, "pkg:pub/characters@1.2.0")?
+    // pub-004 (required/parse): Parse test for PURL type: pub
+    check_parse_ok("pkg:pub/flutter@0.0.0", "pub", .None, "flutter", .Some("0.0.0"), Vec.new<(str, str)>(), .None)?
+    // pub-005 (required/validate): Roundtrip test for PURL type: pub
+    check_validate_ok("pkg:pub/flutter@0.0.0", "pkg:pub/flutter@0.0.0")?
+    // pub-006 (required/build): Build test  for PURL type: pub
+    check_build_ok("pub", move .None, "flutter", move .Some("0.0.0"), move Vec.new<(str, str)>(), move .None, "pkg:pub/flutter@0.0.0")?
+}
+
+test "purl-spec official: pypi-test (22 cases)" {
+    // pypi-001 (recommended/validate): pypi names have special rules and are not case sensitive.
+    check_validate_ok("pkg:PYPI/Django_package@1.11.1.dev1", "pkg:pypi/django-package@1.11.1.dev1")?
+    // pypi-002 (required/parse): pypi names have special rules and are not case sensitive.
+    check_parse_ok("pkg:PYPI/Django_package@1.11.1.dev1", "pypi", .None, "django-package", .Some("1.11.1.dev1"), Vec.new<(str, str)>(), .None)?
+    // pypi-003 (required/validate): pypi names have special rules and are not case sensitive.
+    check_validate_ok("pkg:pypi/django-package@1.11.1.dev1", "pkg:pypi/django-package@1.11.1.dev1")?
+    // pypi-004 (required/build): pypi names have special rules and are not case sensitive.
+    check_build_ok("pypi", move .None, "django-package", move .Some("1.11.1.dev1"), move Vec.new<(str, str)>(), move .None, "pkg:pypi/django-package@1.11.1.dev1")?
+    // pypi-005 (required/parse): Parse test for PURL type: pypi
+    check_parse_ok("pkg:pypi/django@1.11.1", "pypi", .None, "django", .Some("1.11.1"), Vec.new<(str, str)>(), .None)?
+    // pypi-006 (required/validate): Roundtrip test for PURL type: pypi
+    check_validate_ok("pkg:pypi/django@1.11.1", "pkg:pypi/django@1.11.1")?
+    // pypi-007 (required/build): Build test  for PURL type: pypi
+    check_build_ok("pypi", move .None, "django", move .Some("1.11.1"), move Vec.new<(str, str)>(), move .None, "pkg:pypi/django@1.11.1")?
+    // pypi-008 (required/parse): Parse test for PURL type: pypi
+    check_parse_ok("pkg:pypi/django@1.11.1?file_name=Django-1.11.1.tar.gz", "pypi", .None, "django", .Some("1.11.1"), [("file_name", "Django-1.11.1.tar.gz")], .None)?
+    // pypi-009 (required/validate): Roundtrip test for PURL type: pypi
+    check_validate_ok("pkg:pypi/django@1.11.1?file_name=Django-1.11.1.tar.gz", "pkg:pypi/django@1.11.1?file_name=Django-1.11.1.tar.gz")?
+    // pypi-010 (required/build): Build test  for PURL type: pypi
+    check_build_ok("pypi", move .None, "django", move .Some("1.11.1"), move [("file_name", "Django-1.11.1.tar.gz")], move .None, "pkg:pypi/django@1.11.1?file_name=Django-1.11.1.tar.gz")?
+    // pypi-011 (required/parse): Parse test for PURL type: pypi
+    check_parse_ok("pkg:pypi/django@1.11.1?file_name=Django-1.11.1-py2.py3-none-any.whl", "pypi", .None, "django", .Some("1.11.1"), [("file_name", "Django-1.11.1-py2.py3-none-any.whl")], .None)?
+    // pypi-012 (required/validate): Roundtrip test for PURL type: pypi
+    check_validate_ok("pkg:pypi/django@1.11.1?file_name=Django-1.11.1-py2.py3-none-any.whl", "pkg:pypi/django@1.11.1?file_name=Django-1.11.1-py2.py3-none-any.whl")?
+    // pypi-013 (required/build): Build test  for PURL type: pypi
+    check_build_ok("pypi", move .None, "django", move .Some("1.11.1"), move [("file_name", "Django-1.11.1-py2.py3-none-any.whl")], move .None, "pkg:pypi/django@1.11.1?file_name=Django-1.11.1-py2.py3-none-any.whl")?
+    // pypi-014 (required/parse): Parse test for PURL type: pypi
+    check_parse_ok("pkg:pypi/django-allauth@12.23", "pypi", .None, "django-allauth", .Some("12.23"), Vec.new<(str, str)>(), .None)?
+    // pypi-015 (required/validate): Roundtrip test for PURL type: pypi
+    check_validate_ok("pkg:pypi/django-allauth@12.23", "pkg:pypi/django-allauth@12.23")?
+    // pypi-016 (required/build): Build test  for PURL type: pypi
+    check_build_ok("pypi", move .None, "django-allauth", move .Some("12.23"), move Vec.new<(str, str)>(), move .None, "pkg:pypi/django-allauth@12.23")?
+    // pypi-017 (required/parse): pypi names have normalization rules.
+    check_parse_ok("pkg:pypi/friendly.bard@1.0", "pypi", .None, "friendly-bard", .Some("1.0"), Vec.new<(str, str)>(), .None)?
+    // pypi-018 (required/parse): pypi names have normalization rules.
+    check_parse_ok("pkg:pypi/friendly--bard@1.0", "pypi", .None, "friendly-bard", .Some("1.0"), Vec.new<(str, str)>(), .None)?
+    // pypi-019 (required/parse): pypi names have normalization rules.
+    check_parse_ok("pkg:pypi/friendly__bard@1.0", "pypi", .None, "friendly-bard", .Some("1.0"), Vec.new<(str, str)>(), .None)?
+    // pypi-020 (required/parse): pypi names have normalization rules.
+    check_parse_ok("pkg:pypi/My.PyPI_.--._Package@1.11.1.dev1", "pypi", .None, "my-pypi-package", .Some("1.11.1.dev1"), Vec.new<(str, str)>(), .None)?
+    // pypi-021 (required/build): pypi names have normalization rules.
+    check_build_ok("pypi", move .None, "My.PyPI_.--._Package", move .Some("1.11.1.dev1"), move Vec.new<(str, str)>(), move .None, "pkg:pypi/my-pypi-package@1.11.1.dev1")?
+    // pypi-022 (required/validate): pypi names have normalization rules. Normalize input purl to valid form.
+    check_validate_ok("pkg:pypi/My.PyPI_.--._Package@1.11.1.dev1", "pkg:pypi/my-pypi-package@1.11.1.dev1")?
+}
+
+test "purl-spec official: qpkg-test (6 cases)" {
+    // qpkg-001 (required/parse): Parse test for PURL type: qpkg
+    check_parse_ok("pkg:qpkg/blackberry/com.qnx.sdp@7.0.0.SGA201702151847", "qpkg", .Some("blackberry"), "com.qnx.sdp", .Some("7.0.0.SGA201702151847"), Vec.new<(str, str)>(), .None)?
+    // qpkg-002 (required/validate): Roundtrip test for PURL type: qpkg
+    check_validate_ok("pkg:qpkg/blackberry/com.qnx.sdp@7.0.0.SGA201702151847", "pkg:qpkg/blackberry/com.qnx.sdp@7.0.0.SGA201702151847")?
+    // qpkg-003 (required/build): Build test  for PURL type: qpkg
+    check_build_ok("qpkg", move .Some("blackberry"), "com.qnx.sdp", move .Some("7.0.0.SGA201702151847"), move Vec.new<(str, str)>(), move .None, "pkg:qpkg/blackberry/com.qnx.sdp@7.0.0.SGA201702151847")?
+    // qpkg-004 (required/parse): Parse test for PURL type: qpkg
+    check_parse_ok("pkg:qpkg/blackberry/com.qnx.qnx710.foo.bar.qux@0.0.4.01449T202205040833L", "qpkg", .Some("blackberry"), "com.qnx.qnx710.foo.bar.qux", .Some("0.0.4.01449T202205040833L"), Vec.new<(str, str)>(), .None)?
+    // qpkg-005 (required/validate): Roundtrip test for PURL type: qpkg
+    check_validate_ok("pkg:qpkg/blackberry/com.qnx.qnx710.foo.bar.qux@0.0.4.01449T202205040833L", "pkg:qpkg/blackberry/com.qnx.qnx710.foo.bar.qux@0.0.4.01449T202205040833L")?
+    // qpkg-006 (required/build): Build test  for PURL type: qpkg
+    check_build_ok("qpkg", move .Some("blackberry"), "com.qnx.qnx710.foo.bar.qux", move .Some("0.0.4.01449T202205040833L"), move Vec.new<(str, str)>(), move .None, "pkg:qpkg/blackberry/com.qnx.qnx710.foo.bar.qux@0.0.4.01449T202205040833L")?
+}
+
+test "purl-spec official: rpm-test (10 cases)" {
+    // rpm-001 (recommended/validate): rpm often use qualifiers. Roundtrip an input purl to canonical.
+    check_validate_ok("pkg:Rpm/fedora/curl@7.50.3-1.fc25?Arch=i386&Distro=fedora-25", "pkg:rpm/fedora/curl@7.50.3-1.fc25?arch=i386&distro=fedora-25")?
+    // rpm-002 (required/parse): rpm often use qualifiers
+    check_parse_strict_fail("pkg:Rpm/fedora/curl@7.50.3-1.fc25?Arch=i386&Distro=fedora-25")
+    // rpm-003 (required/validate): rpm often use qualifiers. Roundtrip a canonical input to canonical output.
+    check_validate_ok("pkg:rpm/fedora/curl@7.50.3-1.fc25?arch=i386&distro=fedora-25", "pkg:rpm/fedora/curl@7.50.3-1.fc25?arch=i386&distro=fedora-25")?
+    // rpm-004 (required/build): rpm often use qualifiers
+    check_build_ok("rpm", move .Some("fedora"), "curl", move .Some("7.50.3-1.fc25"), move [("arch", "i386"), ("distro", "fedora-25")], move .None, "pkg:rpm/fedora/curl@7.50.3-1.fc25?arch=i386&distro=fedora-25")?
+    // rpm-005 (required/parse): Parse test for PURL type: rpm
+    check_parse_ok("pkg:rpm/fedora/curl@7.50.3-1.fc25?arch=i386&distro=fedora-25", "rpm", .Some("fedora"), "curl", .Some("7.50.3-1.fc25"), [("arch", "i386"), ("distro", "fedora-25")], .None)?
+    // rpm-006 (required/validate): Roundtrip test for PURL type: rpm
+    check_validate_ok("pkg:rpm/fedora/curl@7.50.3-1.fc25?arch=i386&distro=fedora-25", "pkg:rpm/fedora/curl@7.50.3-1.fc25?arch=i386&distro=fedora-25")?
+    // rpm-007 (required/build): Build test  for PURL type: rpm
+    check_build_ok("rpm", move .Some("fedora"), "curl", move .Some("7.50.3-1.fc25"), move [("arch", "i386"), ("distro", "fedora-25")], move .None, "pkg:rpm/fedora/curl@7.50.3-1.fc25?arch=i386&distro=fedora-25")?
+    // rpm-008 (required/parse): Parse test for PURL type: rpm
+    check_parse_ok("pkg:rpm/fedora/centerim@4.22.10-1.el6?arch=i686&epoch=1&distro=fedora-25", "rpm", .Some("fedora"), "centerim", .Some("4.22.10-1.el6"), [("arch", "i686"), ("distro", "fedora-25"), ("epoch", "1")], .None)?
+    // rpm-009 (required/validate): Roundtrip test for PURL type: rpm
+    check_validate_ok("pkg:rpm/fedora/centerim@4.22.10-1.el6?arch=i686&epoch=1&distro=fedora-25", "pkg:rpm/fedora/centerim@4.22.10-1.el6?arch=i686&distro=fedora-25&epoch=1")?
+    // rpm-010 (required/build): Build test  for PURL type: rpm
+    check_build_ok("rpm", move .Some("fedora"), "centerim", move .Some("4.22.10-1.el6"), move [("arch", "i686"), ("distro", "fedora-25"), ("epoch", "1")], move .None, "pkg:rpm/fedora/centerim@4.22.10-1.el6?arch=i686&distro=fedora-25&epoch=1")?
+}
+
+test "purl-spec official: spack-test (4 cases)" {
+    // spack-001 (required/parse): Test with all schema elements
+    check_parse_ok("pkg:spack/builtin/zlib@1.3.2?daghash=u463uoum2lujbc2ug4fpbersp4jev2yl", "spack", .Some("builtin"), "zlib", .Some("1.3.2"), [("daghash", "u463uoum2lujbc2ug4fpbersp4jev2yl")], .None)?
+    // spack-002 (required/parse): Test with no daghash
+    check_parse_ok("pkg:spack/builtin/zlib@1.3.2", "spack", .Some("builtin"), "zlib", .Some("1.3.2"), Vec.new<(str, str)>(), .None)?
+    // spack-003 (required/parse): Test with no daghash or version
+    check_parse_ok("pkg:spack/builtin/zlib", "spack", .Some("builtin"), "zlib", .None, Vec.new<(str, str)>(), .None)?
+    // spack-004 (required/parse): Test with no namespace
+    check_parse_fail("pkg:spack/zlib@1.3.2")
+}
+
+test "purl-spec official: swid-test (9 cases)" {
+    // swid-001 (recommended/parse): Parse test for PURL type: swid
+    check_parse_ok("pkg:swid/Acme/example.com/Enterprise+Server@1.0.0?tag_id=75b8c285-fa7b-485b-b199-4745e3004d0d", "swid", .Some("Acme/example.com"), "Enterprise+Server", .Some("1.0.0"), [("tag_id", "75b8c285-fa7b-485b-b199-4745e3004d0d")], .None)?
+    // swid-002 (recommended/validate): Roundtrip test for PURL type: swid
+    check_validate_ok("pkg:swid/Acme/example.com/Enterprise+Server@1.0.0?tag_id=75b8c285-fa7b-485b-b199-4745e3004d0d", "pkg:swid/Acme/example.com/Enterprise%2BServer@1.0.0?tag_id=75b8c285-fa7b-485b-b199-4745e3004d0d")?
+    // swid-003 (recommended/build): Build test  for PURL type: swid
+    check_build_ok("swid", move .Some("Acme/example.com"), "Enterprise+Server", move .Some("1.0.0"), move [("tag_id", "75b8c285-fa7b-485b-b199-4745e3004d0d")], move .None, "pkg:swid/Acme/example.com/Enterprise%2BServer@1.0.0?tag_id=75b8c285-fa7b-485b-b199-4745e3004d0d")?
+    // swid-004 (required/parse): Parse test for PURL type: swid
+    check_parse_ok("pkg:swid/Fedora@29?tag_id=org.fedoraproject.Fedora-29", "swid", .None, "Fedora", .Some("29"), [("tag_id", "org.fedoraproject.Fedora-29")], .None)?
+    // swid-005 (required/validate): Roundtrip test for PURL type: swid
+    check_validate_ok("pkg:swid/Fedora@29?tag_id=org.fedoraproject.Fedora-29", "pkg:swid/Fedora@29?tag_id=org.fedoraproject.Fedora-29")?
+    // swid-006 (required/build): Build test  for PURL type: swid
+    check_build_ok("swid", move .None, "Fedora", move .Some("29"), move [("tag_id", "org.fedoraproject.Fedora-29")], move .None, "pkg:swid/Fedora@29?tag_id=org.fedoraproject.Fedora-29")?
+    // swid-007 (recommended/parse): Parse test for PURL type: swid
+    check_parse_ok("pkg:swid/Adobe+Systems+Incorporated/Adobe+InDesign@CC?tag_id=CreativeCloud-CS6-Win-GM-MUL", "swid", .Some("Adobe+Systems+Incorporated"), "Adobe+InDesign", .Some("CC"), [("tag_id", "CreativeCloud-CS6-Win-GM-MUL")], .None)?
+    // swid-008 (recommended/validate): Roundtrip test for PURL type: swid
+    check_validate_ok("pkg:swid/Adobe+Systems+Incorporated/Adobe+InDesign@CC?tag_id=CreativeCloud-CS6-Win-GM-MUL", "pkg:swid/Adobe%2BSystems%2BIncorporated/Adobe%2BInDesign@CC?tag_id=CreativeCloud-CS6-Win-GM-MUL")?
+    // swid-009 (recommended/build): Build test  for PURL type: swid
+    check_build_ok("swid", move .Some("Adobe+Systems+Incorporated"), "Adobe+InDesign", move .Some("CC"), move [("tag_id", "CreativeCloud-CS6-Win-GM-MUL")], move .None, "pkg:swid/Adobe%2BSystems%2BIncorporated/Adobe%2BInDesign@CC?tag_id=CreativeCloud-CS6-Win-GM-MUL")?
+}
+
+test "purl-spec official: swift-test (16 cases)" {
+    // swift-001 (recommended/validate): valid swift purl. Roundtrip an input purl to canonical.
+    check_validate_ok("pkg:swift/github.com/Alamofire/Alamofire@5.4.3", "pkg:swift/github.com/Alamofire/Alamofire@5.4.3")?
+    // swift-002 (required/parse): valid swift purl
+    check_parse_ok("pkg:swift/github.com/Alamofire/Alamofire@5.4.3", "swift", .Some("github.com/Alamofire"), "Alamofire", .Some("5.4.3"), Vec.new<(str, str)>(), .None)?
+    // swift-003 (required/validate): valid swift purl. Roundtrip a canonical input to canonical output.
+    check_validate_ok("pkg:swift/github.com/Alamofire/Alamofire@5.4.3", "pkg:swift/github.com/Alamofire/Alamofire@5.4.3")?
+    // swift-004 (required/build): valid swift purl
+    check_build_ok("swift", move .Some("github.com/Alamofire"), "Alamofire", move .Some("5.4.3"), move Vec.new<(str, str)>(), move .None, "pkg:swift/github.com/Alamofire/Alamofire@5.4.3")?
+    // swift-005 (required/parse): invalid swift purl without namespace
+    check_parse_fail("pkg:swift/Alamofire@5.4.3")
+    // swift-006 (required/parse): invalid swift purl without namespace
+    check_parse_fail("pkg:swift/Alamofire@5.4.3")
+    // swift-007 (required/build): invalid swift purl without namespace
+    check_build_fail("swift", move .None, "Alamofire", move .Some("5.4.3"), move Vec.new<(str, str)>(), move .None)
+    // swift-008 (required/parse): invalid swift purl without name
+    check_parse_fail("pkg:swift/github.com/Alamofire/@5.4.3")
+    // swift-009 (required/parse): invalid swift purl without name
+    check_parse_fail("pkg:swift/github.com/Alamofire/@5.4.3")
+    // swift-010 (required/build): invalid swift purl without name
+    check_build_fail("swift", move .Some("github.com/Alamofire"), "", move .Some("5.4.3"), move Vec.new<(str, str)>(), move .None)
+    // swift-011 (required/parse): Parse test for PURL type: swift
+    check_parse_ok("pkg:swift/github.com/Alamofire/Alamofire@5.4.3", "swift", .Some("github.com/Alamofire"), "Alamofire", .Some("5.4.3"), Vec.new<(str, str)>(), .None)?
+    // swift-012 (required/validate): Roundtrip test for PURL type: swift
+    check_validate_ok("pkg:swift/github.com/Alamofire/Alamofire@5.4.3", "pkg:swift/github.com/Alamofire/Alamofire@5.4.3")?
+    // swift-013 (required/build): Build test  for PURL type: swift
+    check_build_ok("swift", move .Some("github.com/Alamofire"), "Alamofire", move .Some("5.4.3"), move Vec.new<(str, str)>(), move .None, "pkg:swift/github.com/Alamofire/Alamofire@5.4.3")?
+    // swift-014 (required/parse): Parse test for PURL type: swift
+    check_parse_ok("pkg:swift/github.com/RxSwiftCommunity/RxFlow@2.12.4", "swift", .Some("github.com/RxSwiftCommunity"), "RxFlow", .Some("2.12.4"), Vec.new<(str, str)>(), .None)?
+    // swift-015 (required/validate): Roundtrip test for PURL type: swift
+    check_validate_ok("pkg:swift/github.com/RxSwiftCommunity/RxFlow@2.12.4", "pkg:swift/github.com/RxSwiftCommunity/RxFlow@2.12.4")?
+    // swift-016 (required/build): Build test  for PURL type: swift
+    check_build_ok("swift", move .Some("github.com/RxSwiftCommunity"), "RxFlow", move .Some("2.12.4"), move Vec.new<(str, str)>(), move .None, "pkg:swift/github.com/RxSwiftCommunity/RxFlow@2.12.4")?
+}
+
+test "purl-spec official: vcpkg-test (20 cases)" {
+    // vcpkg-001 (required/parse): simple vcpkg purl
+    check_parse_ok("pkg:vcpkg/bzip2@1.0.8", "vcpkg", .None, "bzip2", .Some("1.0.8"), Vec.new<(str, str)>(), .None)?
+    // vcpkg-002 (required/parse): vcpkg with port_version
+    check_parse_ok("pkg:vcpkg/bzip2@1.0.8?port_version=6", "vcpkg", .None, "bzip2", .Some("1.0.8"), [("port_version", "6")], .None)?
+    // vcpkg-003 (required/parse): vcpkg non-default git registry
+    check_parse_ok("pkg:vcpkg/ffmpeg@5.1.2?repository_url=https:%2F%2Fgithub.com%2Fazure-sdk%2Fvcpkg&port_version=3", "vcpkg", .None, "ffmpeg", .Some("5.1.2"), [("port_version", "3"), ("repository_url", "https://github.com/azure-sdk/vcpkg")], .None)?
+    // vcpkg-004 (required/parse): vcpkg filesystem registry or overlay port
+    check_parse_ok("pkg:vcpkg/llvm@15.0.7?repository_url=file:%2F%2F%2FC:%2Flocal-registry%2Fvcpkg&port_version=3", "vcpkg", .None, "llvm", .Some("15.0.7"), [("port_version", "3"), ("repository_url", "file:///C:/local-registry/vcpkg")], .None)?
+    // vcpkg-005 (required/parse): vcpkg with additional qualifiers
+    check_parse_ok("pkg:vcpkg/bzip2@1.0.8?port_version=6&repository_revision=84a143e4caf6b70db57f28d04c41df4a85c480fa&triplet=x64-linux", "vcpkg", .None, "bzip2", .Some("1.0.8"), [("port_version", "6"), ("repository_revision", "84a143e4caf6b70db57f28d04c41df4a85c480fa"), ("triplet", "x64-linux")], .None)?
+    // vcpkg-006 (required/parse): vcpkg with a vcs_url pinning the port git-tree in the default registry
+    check_parse_ok("pkg:vcpkg/zlib@1.3.1?triplet=x64-linux&vcs_url=git%2Bhttps:%2F%2Fgithub.com%2Fmicrosoft%2Fvcpkg%40b5d3197b1a8a3f4c2d9e0f1a2b3c4d5e6f708192", "vcpkg", .None, "zlib", .Some("1.3.1"), [("triplet", "x64-linux"), ("vcs_url", "git+https://github.com/microsoft/vcpkg@b5d3197b1a8a3f4c2d9e0f1a2b3c4d5e6f708192")], .None)?
+    // vcpkg-007 (required/parse): vcpkg from a non-default git registry with repository_url and a vcs_url git-tree
+    check_parse_ok("pkg:vcpkg/zlib@1.3.1?repository_url=https:%2F%2Fgithub.com%2Fazure-sdk%2Fvcpkg&triplet=x64-linux&vcs_url=git%2Bhttps:%2F%2Fgithub.com%2Fazure-sdk%2Fvcpkg%40b5d3197b1a8a3f4c2d9e0f1a2b3c4d5e6f708192", "vcpkg", .None, "zlib", .Some("1.3.1"), [("repository_url", "https://github.com/azure-sdk/vcpkg"), ("triplet", "x64-linux"), ("vcs_url", "git+https://github.com/azure-sdk/vcpkg@b5d3197b1a8a3f4c2d9e0f1a2b3c4d5e6f708192")], .None)?
+    // vcpkg-008 (required/validate): roundtrip a canonical vcpkg purl with triplet and vcs_url
+    check_validate_ok("pkg:vcpkg/zlib@1.3.1?triplet=x64-linux&vcs_url=git%2Bhttps:%2F%2Fgithub.com%2Fmicrosoft%2Fvcpkg%40b5d3197b1a8a3f4c2d9e0f1a2b3c4d5e6f708192", "pkg:vcpkg/zlib@1.3.1?triplet=x64-linux&vcs_url=git%2Bhttps:%2F%2Fgithub.com%2Fmicrosoft%2Fvcpkg%40b5d3197b1a8a3f4c2d9e0f1a2b3c4d5e6f708192")?
+    // vcpkg-009 (required/build): build a vcpkg purl with triplet and vcs_url sorts qualifiers and encodes the vcs_url
+    check_build_ok("vcpkg", move .None, "zlib", move .Some("1.3.1"), move [("vcs_url", "git+https://github.com/microsoft/vcpkg@b5d3197b1a8a3f4c2d9e0f1a2b3c4d5e6f708192"), ("triplet", "x64-linux")], move .None, "pkg:vcpkg/zlib@1.3.1?triplet=x64-linux&vcs_url=git%2Bhttps:%2F%2Fgithub.com%2Fmicrosoft%2Fvcpkg%40b5d3197b1a8a3f4c2d9e0f1a2b3c4d5e6f708192")?
+    // vcpkg-010 (required/parse): vcpkg namespace is prohibited; boost-asio is a single port name, not a namespace and name
+    check_parse_fail("pkg:vcpkg/boost/asio@1.84.0")
+    // vcpkg-011 (required/parse): vcpkg purl without a name
+    check_parse_fail("pkg:vcpkg/@1.0.8")
+    // vcpkg-012 (required/parse): vcpkg purl with only the type and no name
+    check_parse_fail("pkg:vcpkg")
+    // vcpkg-013 (required/build): vcpkg build with a prohibited namespace
+    check_build_fail("vcpkg", move .Some("boost"), "asio", move .Some("1.84.0"), move Vec.new<(str, str)>(), move .None)
+    // vcpkg-014 (required/build): vcpkg build without a name
+    check_build_fail("vcpkg", move .None, "", move .Some("1.0.8"), move Vec.new<(str, str)>(), move .None)
+    // vcpkg-015 (recommended/parse): a trailing #6 is parsed as a subpath, not a port-version, which is why port_version is a qualifier
+    check_parse_ok("pkg:vcpkg/zlib@1.3.1#6", "vcpkg", .None, "zlib", .Some("1.3.1"), Vec.new<(str, str)>(), .Some("6"))?
+    // vcpkg-016 (recommended/parse): vcpkg purl with a features qualifier listing enabled features
+    check_parse_ok("pkg:vcpkg/curl@8.6.0?features=ssl%2Chttp2", "vcpkg", .None, "curl", .Some("8.6.0"), [("features", "ssl,http2")], .None)?
+    // vcpkg-017 (required/parse): vcpkg purl with a static-linkage triplet
+    check_parse_ok("pkg:vcpkg/zlib@1.3.1?triplet=x64-windows-static", "vcpkg", .None, "zlib", .Some("1.3.1"), [("triplet", "x64-windows-static")], .None)?
+    // vcpkg-018 (required/validate): roundtrip a canonical vcpkg purl with a port_version
+    check_validate_ok("pkg:vcpkg/bzip2@1.0.8?port_version=6", "pkg:vcpkg/bzip2@1.0.8?port_version=6")?
+    // vcpkg-019 (required/build): build a vcpkg purl with a port_version
+    check_build_ok("vcpkg", move .None, "bzip2", move .Some("1.0.8"), move [("port_version", "6")], move .None, "pkg:vcpkg/bzip2@1.0.8?port_version=6")?
+    // vcpkg-020 (required/build): build a vcpkg purl without a port_version omits the qualifier
+    check_build_ok("vcpkg", move .None, "bzip2", move .Some("1.0.8"), move Vec.new<(str, str)>(), move .None, "pkg:vcpkg/bzip2@1.0.8")?
+}
+
+test "purl-spec official: vscode-extension-test (14 cases)" {
+    // vscode-extension-001 (required/parse): Parse test for basic VS Code Extension PURL with version
+    check_parse_ok("pkg:vscode-extension/redhat/java@1.46.2025091308", "vscode-extension", .Some("redhat"), "java", .Some("1.46.2025091308"), Vec.new<(str, str)>(), .None)?
+    // vscode-extension-002 (required/validate): Roundtrip test for basic VS Code Extension PURL with version
+    check_validate_ok("pkg:vscode-extension/redhat/java@1.46.2025091308", "pkg:vscode-extension/redhat/java@1.46.2025091308")?
+    // vscode-extension-003 (required/build): Build test for basic VS Code Extension PURL with version
+    check_build_ok("vscode-extension", move .Some("redhat"), "java", move .Some("1.46.2025091308"), move Vec.new<(str, str)>(), move .None, "pkg:vscode-extension/redhat/java@1.46.2025091308")?
+    // vscode-extension-004 (required/parse): Parse test for VS Code Extension PURL with platform qualifier
+    check_parse_ok("pkg:vscode-extension/redhat/java@1.46.2025091308?platform=linux-x64", "vscode-extension", .Some("redhat"), "java", .Some("1.46.2025091308"), [("platform", "linux-x64")], .None)?
+    // vscode-extension-005 (required/validate): Roundtrip test for VS Code Extension PURL with platform qualifier
+    check_validate_ok("pkg:vscode-extension/redhat/java@1.46.2025091308?platform=linux-x64", "pkg:vscode-extension/redhat/java@1.46.2025091308?platform=linux-x64")?
+    // vscode-extension-006 (required/build): Build test for VS Code Extension PURL with platform qualifier
+    check_build_ok("vscode-extension", move .Some("redhat"), "java", move .Some("1.46.2025091308"), move [("platform", "linux-x64")], move .None, "pkg:vscode-extension/redhat/java@1.46.2025091308?platform=linux-x64")?
+    // vscode-extension-007 (required/parse): Parse test for VS Code Extension PURL without version
+    check_parse_ok("pkg:vscode-extension/ms-python/python", "vscode-extension", .Some("ms-python"), "python", .None, Vec.new<(str, str)>(), .None)?
+    // vscode-extension-008 (required/validate): Roundtrip test for VS Code Extension PURL without version
+    check_validate_ok("pkg:vscode-extension/ms-python/python", "pkg:vscode-extension/ms-python/python")?
+    // vscode-extension-009 (required/build): Build test for VS Code Extension PURL without version
+    check_build_ok("vscode-extension", move .Some("microsoft"), "python", move .None, move Vec.new<(str, str)>(), move .None, "pkg:vscode-extension/microsoft/python")?
+    // vscode-extension-010 (required/parse): Parse test for VS Code Extension PURL with darwin-arm64 platform
+    check_parse_ok("pkg:vscode-extension/microsoft/python@2024.10.0?platform=darwin-arm64", "vscode-extension", .Some("microsoft"), "python", .Some("2024.10.0"), [("platform", "darwin-arm64")], .None)?
+    // vscode-extension-011 (required/parse): Parse test for VS Code Extension PURL with win32-x64 platform
+    check_parse_ok("pkg:vscode-extension/golang/go@0.39.1?platform=win32-x64", "vscode-extension", .Some("golang"), "go", .Some("0.39.1"), [("platform", "win32-x64")], .None)?
+    // vscode-extension-012 (required/parse): Parse test for VS Code Extension PURL without namespace should fail
+    check_parse_fail("pkg:vscode-extension/java@1.46.2025091308")
+    // vscode-extension-013 (required/build): Build test for VS Code Extension PURL without namespace should fail
+    check_build_fail("vscode-extension", move .None, "java", move .Some("1.46.2025091308"), move Vec.new<(str, str)>(), move .None)
+    // vscode-extension-014 (required/parse): Parse test for VS Code Extension PURL with platform=universal (default)
+    check_parse_ok("pkg:vscode-extension/redhat/java@1.46.2025091308?platform=universal", "vscode-extension", .Some("redhat"), "java", .Some("1.46.2025091308"), [("platform", "universal")], .None)?
+}
+
+test "purl-spec official: yocto-test (1 cases)" {
+    // yocto-001 (required/parse): basic yocto recipe test
+    check_parse_ok("pkg:yocto/core/glibc@2.35?repository_url=https:%2F%2Fgit.openembedded.org%2Fopenembedded-core&layer_version=kirkstone", "yocto", .Some("core"), "glibc", .Some("2.35"), [("layer_version", "kirkstone"), ("repository_url", "https://git.openembedded.org/openembedded-core")], .None)?
+}
