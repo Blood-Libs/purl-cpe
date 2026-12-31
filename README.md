@@ -1,5 +1,9 @@
 # `purl_cpe`
 
+<!-- blood-libs:install:start -->
+> **Install (Blood `v0.0.26`):** `blood pkg add github:Blood-Libs/purl-cpe@v0.1.0 --name purl_cpe` · Pure Blood (`caps: []`, `0 unsafe`, native + freestanding `wasm32-unknown-unknown`).
+<!-- blood-libs:install:end -->
+
 Pure Blood `v0.0.26` implementation of **Package URL (PURL 1.0 / ECMA-427 2nd Edition)**, **NIST CPE 2.3 Naming & Name Matching (NIST IR 7695 & 7696)**, and **CycloneDX / SPDX SBOM vulnerability reference utilities**.
 
 - **Zero capabilities (`caps: []`)**, **0 `unsafe`**, **0 external dependencies** (standard library `std` only).
@@ -110,6 +114,27 @@ let cpe_json: str = nvd.to_json()
 - **CPE Applicability Language (NIST IR 7698):** Boolean CPE logic trees (`AND`/`OR`/`NEGATE` `cpe-lang:logical-test`) are not included in `v0.1.0`; callers compose them directly over `Cpe.matches`.
 - **PURL → CPE correlation:** `purl_to_cpe_candidates` is heuristic and deterministic (pure offline, zero external dictionaries); authoritative mapping against NVD requires matching candidates against an NVD CPE dictionary feed.
 - **Blood keyword escape:** Because `namespace` is a reserved keyword in Blood, the struct field and builder method are spelled `r#namespace`.
+
+<!-- blood-libs:benchmarks:start -->
+## Benchmarks (Blood `v0.0.26` / pkg `v0.1.0` vs Rust `1.101`)
+
+Measured on Linux x86_64 (AMD Ryzen 9 9950X3D, Ubuntu 24.04 Docker, Clang 18.1.3, LLD/`wasm-ld` 18.1.3, `rustc 1.101.0`, Node.js v22.24.0 V8, `wasm-opt` 108, `gzip -9 -n`) against `packageurl` 0.7.1 + `cpe-nistir` 0.1.0 using identical fixtures, identical FNV-1a 64-bit output checksums (`18245214925072023268`), ABBA interleaving, and `5×` liveness gates. Full harness and all 100 libraries: [`Blood-Libs/benchmarks`](https://github.com/Blood-Libs/benchmarks).
+
+**Workload:** 61-purl-cpe Benchmark Workload (PURL 1.0 / ECMA-427 + NIST CPE 2.3 Naming & Matching)
+
+| Metric | Blood `v0.0.26` (`0 unsafe`) | Rust `1.101` (`lto=fat`) | Comparison |
+|---|---:|---:|---|
+| **Native x86_64 speed** (median, 15 ABBA) | 0.345 ms/call | 0.765 ms/call | **Blood 2.22× faster** |
+| **Native Peak RSS** (`/usr/bin/time -v`) | 1892 KiB | 2236 KiB | -15% |
+| **Native ELF binary** (stripped release) | 221.3 KiB | 390.2 KiB | -43% |
+| **Release build time** (cold) | 1.8s | 4.8s | 2.7× faster Blood build |
+| **WASM32 speed** (Node V8, 0 host imports) | 0.731 ms/call | 1.078 ms/call | **Blood 1.47× faster** |
+| **WASM32 `speed` size** (raw / `gzip -9 -n`) | 99.4 KiB / **35.9 KiB** | 112.0 KiB / 44.2 KiB | -19% gzip |
+| **WASM32 `size + wasm-opt -Oz`** (raw / gz) | 63.0 KiB / **27.7 KiB** | 83.3 KiB / 39.0 KiB | -29% gzip |
+| **Native LLVM test suite** (`--engine native`) | `ok listed=0 picked=73 executed=73 passed=73 failed=0 skipped=0 refused=0` (0.86s) | — | 0 failed, 0 refused |
+
+> **Honest note:** **Blood is 2.22× faster natively** (`0.345 ms` vs `0.765 ms`) and **Blood is 1.47× faster in WASM32** (-29% `Oz` gz), with `0 unsafe`, `caps: []`, -43% native ELF, and -15% Peak RSS.
+<!-- blood-libs:benchmarks:end -->
 
 ## License & Attribution
 
