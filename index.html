@@ -1,0 +1,270 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>purl-cpe | Blood-Libs Pure Blood Library</title>
+  <meta name="description" content="purl-cpe (v0.1.0): Pure-Blood (caps: [], 0 unsafe, freestanding wasm32) Package URL (purl-spec) and NIST CPE 2.3 (FS/URI + matcher) parser, validator, and canon">
+  <link rel="canonical" href="https://blood-libs.github.io/purl-cpe/">
+  <link rel="icon" type="image/svg+xml" href="./favicon.svg">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Blood-Libs">
+  <meta property="og:title" content="purl-cpe | Blood-Libs Pure Blood Library">
+  <meta property="og:description" content="purl-cpe (v0.1.0): Pure-Blood (caps: [], 0 unsafe, freestanding wasm32) Package URL (purl-spec) and NIST CPE 2.3 (FS/URI + matcher) parser, validator, and canon">
+  <meta property="og:url" content="https://blood-libs.github.io/purl-cpe/">
+  <meta name="twitter:card" content="summary">
+  <meta name="twitter:title" content="purl-cpe | Blood-Libs Pure Blood Library">
+  <meta name="twitter:description" content="purl-cpe (v0.1.0): Pure-Blood (caps: [], 0 unsafe, freestanding wasm32) Package URL (purl-spec) and NIST CPE 2.3 (FS/URI + matcher) parser, validator, and canon">
+  <script>(function(){try{var t=localStorage.getItem("blood-libs-theme");if(!t){t=window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light";}document.documentElement.setAttribute("data-theme",t);}catch(e){}})();</script>
+  <link rel="stylesheet" href="./style.css">
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "SoftwareSourceCode", "name": "purl-cpe", "description": "Pure-Blood (caps: [], 0 unsafe, freestanding wasm32) Package URL (purl-spec) and NIST CPE 2.3 (FS/URI + matcher) parser, validator, and canonicalizer for SBOMs", "version": "v0.1.0", "programmingLanguage": "Blood", "codeRepository": "https://github.com/Blood-Libs/purl-cpe", "url": "https://blood-libs.github.io/purl-cpe/", "license": "https://opensource.org/licenses/MIT", "keywords": ["blood", "blood-lang", "cpe", "package-url", "purl", "sbom", "security", "wasm32", "zero-unsafe"], "dateModified": "2026-12-31"}</script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <div id="live-status" class="sr-only" aria-live="polite"></div>
+  <header class="site-header">
+    <div class="container header-inner">
+      <div class="brand-group">
+        <a class="brand" href="../"><svg class="brand-mark" viewBox="0 0 32 32" width="22" height="22" aria-hidden="true"><rect width="32" height="32" rx="7" fill="#161513"/><path d="M16 5.5 L24.5 17.5 A8.8 8.8 0 1 1 7.5 17.5 Z" fill="#9E1B24"/><path d="M16 5.5 L24.5 17.5 A8.8 8.8 0 0 1 16 26.3 Z" fill="#C9333E"/><path d="M16 11 L20 17.2 A4.2 4.2 0 0 1 16 21.8 Z" fill="#F7F6F3" fill-opacity="0.22"/></svg><span>Blood-Libs</span></a>
+        <span class="crumb-sep" aria-hidden="true">/</span><span class="crumb-current">purl-cpe</span>
+      </div>
+      <nav class="site-nav" id="site-nav" aria-label="Primary">
+        <a href="#install">Install</a><a href="#benchmarks">Benchmarks</a><a href="#documentation">Docs</a><a href="#api">API</a><a href="#changelog">Changelog</a><a href="https://github.com/Blood-Libs/purl-cpe" rel="noopener">GitHub</a>
+      </nav>
+      <div class="header-actions">
+        <button type="button" class="icon-btn" id="theme-toggle" aria-label="Switch to dark theme">
+          <span class="theme-label">Dark</span>
+        </button>
+        <button type="button" class="icon-btn menu-toggle" id="menu-toggle" aria-expanded="false" aria-controls="site-nav" aria-label="Toggle navigation menu">
+          Menu
+        </button>
+      </div>
+    </div>
+  </header>
+  <main id="main">
+    
+    <section class="masthead">
+      <div class="container">
+        <h1>purl-cpe</h1>
+        <p class="masthead-sub">Pure-Blood (caps: [], 0 unsafe, freestanding wasm32) Package URL (purl-spec) and NIST CPE 2.3 (FS/URI + matcher) parser, validator, and canonicalizer for SBOMs</p>
+        <div class="meta-line"><span>Version <strong class="mono">v0.1.0</strong></span><span>License <strong>MIT</strong></span><span>Purity <strong class="mono">caps: []</strong>, 0 unsafe</span><span>Target <strong class="mono">wasm32-unknown-unknown</strong></span><span>Tests <strong class="tnum">73/73 native passed</strong> (0.86s)</span><span>Upstream <strong>packageurl 0.7.1 + cpe-nistir 0.1.0</strong></span></div>
+        <div class="cta-row">
+          <a class="btn-primary" href="https://github.com/Blood-Libs/purl-cpe" rel="noopener">View source on GitHub</a>
+          <a class="btn-quiet" href="https://github.com/Blood-Libs/purl-cpe/releases/tag/v0.1.0" rel="noopener">Release v0.1.0</a>
+          <a class="btn-quiet" href="../benchmarks/">All benchmarks</a>
+        </div>
+      </div>
+    </section>
+
+    <div class="container">
+      <section class="section" id="install">
+        <h2>Install</h2>
+        <p class="section-lead">Requires Blood <span class="mono">v0.0.26</span>. Core library declares <span class="mono">caps: []</span> and uses zero <span class="mono">unsafe</span> blocks.</p>
+        <div class="install-grid">
+          <div class="copy-block">
+            <div class="copy-head">
+              <span class="mono">CLI (blood pkg add)</span>
+              <button type="button" class="copy-btn" data-copy="install-cmd" aria-label="Copy install command">Copy</button>
+            </div>
+            <pre><code id="install-cmd"><span class="tok-kw">blood</span> <span class="tok-kw">pkg</span> <span class="tok-kw">add</span> github:Blood-Libs/purl-cpe@v0.1.0 --name purl_cpe</code></pre>
+          </div>
+          <div class="copy-block">
+            <div class="copy-head">
+              <span class="mono">package.blood</span>
+              <button type="button" class="copy-btn" data-copy="pkg-blood-snip" aria-label="Copy package.blood snippet">Copy</button>
+            </div>
+            <pre><code id="pkg-blood-snip"><span class="tok-kw">Package</span> {
+    name: <span class="tok-str">&quot;my_app&quot;</span>
+    src: <span class="tok-str">&quot;.&quot;</span>
+    deps: [<span class="tok-kw">Dep</span> { name: <span class="tok-str">&quot;purl_cpe&quot;</span>, caps: [] }]
+    caps: []
+}</code></pre>
+          </div>
+        </div>
+      </section>
+
+      
+        <section class="section" id="benchmarks">
+          <h2>Benchmarks vs Rust 1.101</h2>
+          <p class="section-lead">Measured on AMD Ryzen 9 9950X3D (Ubuntu 24.04, Blood v0.0.26, rustc 1.101.0) with deterministic fixtures and exact FNV-1a parity checksums. Full suite in <a href="../benchmarks/">Blood-Libs Benchmarks</a>.</p>
+          <div class="bench-grid">
+            <div class="bench-panel">
+              <div class="bench-panel-head">
+                <span class="bench-panel-title">Native x86_64 latency</span>
+                <span class="bench-verdict is-blood">Blood 2.22x faster</span>
+              </div>
+              <div class="bar-row"><span class="bar-label">Blood</span><div class="bar-track"><div class="bar-fill blood" style="width:45.0%"></div></div><span class="bar-val">0.345 ms</span></div>
+              <div class="bar-row"><span class="bar-label">Rust</span><div class="bar-track"><div class="bar-fill rust" style="width:100.0%"></div></div><span class="bar-val">0.765 ms</span></div>
+              <p class="bench-note">89 iters per sample, 15 ABBA rounds, lower is faster.</p>
+            </div>
+            
+            <div class="bench-panel">
+              <div class="bench-panel-head">
+                <span class="bench-panel-title">WASM32 freestanding (Node v22 V8)</span>
+                <span class="bench-verdict is-blood">Blood 1.47x faster</span>
+              </div>
+              <div class="bar-row"><span class="bar-label">Blood</span><div class="bar-track"><div class="bar-fill blood" style="width:67.8%"></div></div><span class="bar-val">0.731 ms</span></div>
+              <div class="bar-row"><span class="bar-label">Rust</span><div class="bar-track"><div class="bar-fill rust" style="width:100.0%"></div></div><span class="bar-val">1.078 ms</span></div>
+              <p class="bench-note">52 iters per sample, 0 host imports, lower is faster.</p>
+            </div>
+            <div class="bench-panel">
+              <div class="bench-panel-head">
+                <span class="bench-panel-title">Native ELF binary size</span>
+                <span class="bench-verdict is-blood">-43% vs Rust</span>
+              </div>
+              <div class="bar-row"><span class="bar-label">Blood</span><div class="bar-track"><div class="bar-fill blood" style="width:56.7%"></div></div><span class="bar-val">221.3 KiB</span></div>
+              <div class="bar-row"><span class="bar-label">Rust</span><div class="bar-track"><div class="bar-fill rust" style="width:100.0%"></div></div><span class="bar-val">390.2 KiB</span></div>
+              <p class="bench-note">WASM Oz gzip: <strong>27.7 KiB</strong> vs Rust 39.0 KiB (-29%)</p>
+            </div>
+            <div class="bench-panel">
+              <div class="bench-panel-head">
+                <span class="bench-panel-title">Native peak RSS</span>
+                <span class="bench-verdict is-blood">-15% vs Rust</span>
+              </div>
+              <div class="bar-row"><span class="bar-label">Blood</span><div class="bar-track"><div class="bar-fill blood" style="width:84.6%"></div></div><span class="bar-val">1892 KiB</span></div>
+              <div class="bar-row"><span class="bar-label">Rust</span><div class="bar-track"><div class="bar-fill rust" style="width:100.0%"></div></div><span class="bar-val">2236 KiB</span></div>
+              <p class="bench-note">Measured with default overflow traps enabled in Blood.</p>
+            </div>
+          </div>
+          
+          <div class="verify-box">
+            <div><span class="verify-label">Fixture size</span><span class="verify-val">37040 bytes</span></div>
+            <div><span class="verify-label">FNV-1a parity checksum</span><span class="verify-val">18245214925072023268</span></div>
+            <div><span class="verify-label">5x liveness scaling</span><span class="verify-val">Blood 4.93x / Rust 5.04x</span></div>
+            <div style="grid-column: 1 / -1;"><span class="verify-label">Fixture SHA-256</span><span class="verify-val">0e472c79bb5c7a4114209fff0a0b6352a24cb178f0c7c1b8906c6d6b4db08907</span></div>
+          </div>
+          <div class="caveat-box"><strong>Methodology note</strong><p><strong>Blood is 2.22× faster natively</strong> (<code>0.345 ms</code> vs <code>0.765 ms</code>) and <strong>Blood is 1.47× faster in WASM32</strong> (-29% <code>Oz</code> gz), with <code>0 unsafe</code>, <code>caps: []</code>, -43% native ELF, and -15% Peak RSS.</p></div>
+        </section>
+
+      <section class="section" id="documentation">
+        <h2>Documentation</h2>
+        <div class="prose"><p>Pure Blood <code>v0.0.26</code> implementation of <strong>Package URL (PURL 1.0 / ECMA-427 2nd Edition)</strong>, <strong>NIST CPE 2.3 Naming &amp; Name Matching (NIST IR 7695 &amp; 7696)</strong>, and <strong>CycloneDX / SPDX SBOM vulnerability reference utilities</strong>.</p>
+<ul><li><strong>Zero capabilities (<code>caps: []</code>)</strong>, <strong>0 <code>unsafe</code></strong>, <strong>0 external dependencies</strong> (standard library <code>std</code> only).</li><li><strong>Freestanding <code>wasm32-unknown-unknown</code> &amp; native LLVM compatible</strong> — no filesystem, network, clock, or OS assumptions.</li><li><strong>Performance-first zero-allocation hot paths</strong> — O(1) 256-byte lookup tables, 6-state wildcard DFA, streaming RFC 3629 UTF-8 percent-decode validation, and <strong><code>@budget(max_heap_allocs: 0)</code></strong> proofs covering <code>is_valid_purl</code>, <code>is_valid_purl_strict</code>, <code>is_valid_cpe_*</code>, <code>cpe_compare</code>, <code>compare_avstring</code>, <code>Cpe.matches</code>, <code>is_valid_cve</code>, and <code>is_valid_ghsa</code>.</li><li><strong>100% official <code>package-url/purl-spec</code> conformance</strong> — passes all <strong>613/613</strong> test cases across <code>specification-test.json</code> and all 44 registered type test suites (<code>alpm</code> through <code>yocto</code>).</li></ul>
+<h2 id="doc-installation">Installation<a class="heading-anchor" href="#doc-installation" aria-label="Link to section">#</a></h2>
+<div class="copy-block"><div class="copy-head"><span class="mono">sh</span><button type="button" class="copy-btn" data-copy="doc-code-1" aria-label="Copy sh snippet">Copy</button></div><pre><code id="doc-code-1"><span class="tok-kw">blood</span> <span class="tok-kw">pkg</span> <span class="tok-kw">add</span> github:Blood-Libs/purl-cpe@v0.1.0</code></pre></div>
+<h2 id="doc-quick-examples">Quick Examples<a class="heading-anchor" href="#doc-quick-examples" aria-label="Link to section">#</a></h2>
+<h3 id="doc-package-url-purl-10-ecma-427">Package URL (PURL 1.0 / ECMA-427)<a class="heading-anchor" href="#doc-package-url-purl-10-ecma-427" aria-label="Link to section">#</a></h3>
+<div class="copy-block"><div class="copy-head"><span class="mono">blood</span><button type="button" class="copy-btn" data-copy="doc-code-2" aria-label="Copy blood snippet">Copy</button></div><pre><code id="doc-code-2"><span class="tok-com">// Parse &amp; canonicalize (lenient / normalizing per how-to-parse.md)</span>
+<span class="tok-kw">let</span> p: purl_cpe.Purl = purl_cpe.Purl.parse(<span class="tok-str">&quot;pkg:PYPI/My.PyPI_.--._Package@1.11.1.dev1&quot;</span>)?
+<span class="tok-kw">assert</span> p.pkg_type == <span class="tok-str">&quot;pypi&quot;</span>
+<span class="tok-kw">assert</span> p.name == <span class="tok-str">&quot;my-pypi-package&quot;</span>
+<span class="tok-kw">assert</span> p.to_canonical() == <span class="tok-str">&quot;pkg:pypi/my-pypi-package@1.11.1.dev1&quot;</span>
+
+<span class="tok-com">// Strict ECMA-427 Clause 5 parsing (rejects uppercase qualifier keys, redundant slashes, etc.)</span>
+<span class="tok-kw">let</span> strict_p: purl_cpe.Purl = purl_cpe.Purl.parse_strict(<span class="tok-str">&quot;pkg:maven/org.apache.logging.log4j/log4j-core@2.14.1?classifier=sources&quot;</span>)?
+
+<span class="tok-com">// Fluent builder</span>
+<span class="tok-kw">let</span> built: purl_cpe.Purl = purl_cpe.PurlBuilder.new(<span class="tok-str">&quot;npm&quot;</span>, <span class="tok-str">&quot;core&quot;</span>)
+    .r#namespace(&quot;@babel&quot;)
+    .version(<span class="tok-str">&quot;7.24.0&quot;</span>)
+    .qualifier(<span class="tok-str">&quot;vcs_url&quot;</span>, <span class="tok-str">&quot;git+https://github.com/babel/babel&quot;</span>)
+    .subpath(<span class="tok-str">&quot;packages/babel-core&quot;</span>)
+    .build()?
+<span class="tok-kw">assert</span> built.to_canonical() == <span class="tok-str">&quot;pkg:npm/%40babel/core@7.24.0?vcs_url=git%2Bhttps:%2F%2Fgithub.com%2Fbabel%2Fbabel#packages/babel-core&quot;</span>
+
+<span class="tok-com">// Semantic matching (versionless pattern matches specific release)</span>
+<span class="tok-kw">let</span> pattern: purl_cpe.Purl = purl_cpe.Purl.parse(<span class="tok-str">&quot;pkg:maven/org.apache.logging.log4j/log4j-core&quot;</span>)?
+<span class="tok-kw">assert</span> pattern.matches(strict_p)
+
+<span class="tok-com">// Zero-allocation validation (@budget(max_heap_allocs: 0))</span>
+<span class="tok-kw">assert</span> purl_cpe.is_valid_purl(<span class="tok-str">&quot;pkg:deb/debian/curl@7.50.3-1?arch=i386&amp;distro=jessie&quot;</span>)</code></pre></div>
+<h3 id="doc-nist-cpe-23-naming-matching-nist-ir-7695-7696">NIST CPE 2.3 Naming &amp; Matching (NIST IR 7695 / 7696)<a class="heading-anchor" href="#doc-nist-cpe-23-naming-matching-nist-ir-7695-7696" aria-label="Link to section">#</a></h3>
+<div class="copy-block"><div class="copy-head"><span class="mono">blood</span><button type="button" class="copy-btn" data-copy="doc-code-3" aria-label="Copy blood snippet">Copy</button></div><pre><code id="doc-code-3"><span class="tok-com">// Parse any of the 3 official bindings (FS, URI 2.2, or WFN)</span>
+<span class="tok-kw">let</span> ie: purl_cpe.Cpe = purl_cpe.Cpe.parse(<span class="tok-str">&quot;cpe:2.3:a:hp:insight_diagnostics:7.4.0.1570:-:*:*:online:win2003:x64:*&quot;</span>)?
+
+<span class="tok-com">// Lossless bidirectional conversion across all 3 bindings (including ~edition~sw_edition~target_sw~target_hw~other packing)</span>
+<span class="tok-kw">assert</span> ie.to_uri() == <span class="tok-str">&quot;cpe:/a:hp:insight_diagnostics:7.4.0.1570:-:~~online~win2003~x64~&quot;</span>
+<span class="tok-kw">assert</span> ie.to_wfn() == <span class="tok-str">&quot;wfn:[part=\&quot;a\&quot;,vendor=\&quot;hp\&quot;,product=\&quot;insight_diagnostics\&quot;,version=\&quot;7\\.4\\.0\\.1570\&quot;,update=NA,sw_edition=\&quot;online\&quot;,target_sw=\&quot;win2003\&quot;,target_hw=\&quot;x64\&quot;]&quot;</span>
+
+<span class="tok-com">// Exact NIST IR 7696 set-theoretic matching (zero heap allocations!)</span>
+<span class="tok-kw">let</span> vuln: purl_cpe.Cpe = purl_cpe.Cpe.parse_fs(<span class="tok-str">&quot;cpe:2.3:a:microsoft:internet_explorer:8.*:*:*:*:*:*:*:*&quot;</span>)?
+<span class="tok-kw">let</span> asset: purl_cpe.Cpe = purl_cpe.Cpe.parse_uri(<span class="tok-str">&quot;cpe:/a:Microsoft:Internet_Explorer:8.0.6001:beta&quot;</span>)?
+<span class="tok-kw">assert</span> purl_cpe.cpe_compare(vuln, asset) == .Superset
+<span class="tok-kw">assert</span> vuln.matches(asset)
+<span class="tok-kw">assert</span> purl_cpe.cpe_compare(asset, vuln) == .Subset
+<span class="tok-kw">assert</span> !asset.matches(vuln)</code></pre></div>
+<h3 id="doc-sbom-json-vulnerability-references-purl-cpe-correlation">SBOM JSON, Vulnerability References &amp; PURL → CPE Correlation<a class="heading-anchor" href="#doc-sbom-json-vulnerability-references-purl-cpe-correlation" aria-label="Link to section">#</a></h3>
+<div class="copy-block"><div class="copy-head"><span class="mono">blood</span><button type="button" class="copy-btn" data-copy="doc-code-4" aria-label="Copy blood snippet">Copy</button></div><pre><code id="doc-code-4"><span class="tok-com">// Parse CVE, GHSA, and OSV vulnerability advisories</span>
+<span class="tok-kw">let</span> cve: purl_cpe.VulnRef = purl_cpe.VulnRef.parse(<span class="tok-str">&quot;cve-2021-44228&quot;</span>)?
+<span class="tok-kw">let</span> ghsa: purl_cpe.VulnRef = purl_cpe.VulnRef.parse(<span class="tok-str">&quot;GHSA-jfh8-c2jp-5v3q&quot;</span>)?
+<span class="tok-kw">let</span> osv: purl_cpe.VulnRef = purl_cpe.VulnRef.parse(<span class="tok-str">&quot;RUSTSEC-2023-0001&quot;</span>)?
+<span class="tok-kw">assert</span> cve.to_canonical() == <span class="tok-str">&quot;CVE-2021-44228&quot;</span>
+
+<span class="tok-com">// Correlate SBOM PURL with ranked NVD CPE 2.3 candidates</span>
+<span class="tok-kw">let</span> log4j: purl_cpe.Purl = purl_cpe.Purl.parse(<span class="tok-str">&quot;pkg:maven/org.apache.logging.log4j/log4j-core@2.14.1&quot;</span>)?
+<span class="tok-kw">let</span> candidates: <span class="tok-type">Vec</span>&lt;purl_cpe.Cpe&gt; = purl_cpe.purl_to_cpe_candidates(log4j)
+<span class="tok-kw">let</span> nvd: purl_cpe.Cpe = purl_cpe.Cpe.parse_fs(<span class="tok-str">&quot;cpe:2.3:a:apache:log4j_core:2.14.1:*:*:*:*:*:*:*&quot;</span>)?
+<span class="tok-kw">assert</span> nvd.matches(candidates[<span class="tok-num">1u64</span>])
+
+<span class="tok-com">// Compact RFC 8259 JSON export for CycloneDX / SPDX pipelines</span>
+<span class="tok-kw">let</span> purl_json: <span class="tok-type">str</span> = log4j.to_json()
+<span class="tok-kw">let</span> cpe_json: <span class="tok-type">str</span> = nvd.to_json()</code></pre></div>
+<h2 id="doc-api-surface">API Surface<a class="heading-anchor" href="#doc-api-surface" aria-label="Link to section">#</a></h2>
+<div class="table-wrap"><table><thead><tr><th>Module</th><th>Key Types &amp; Functions</th></tr></thead><tbody><tr><td><code>purl.blood</code></td><td><code>Purl</code>, <code>PurlBuilder</code>, <code>Purl.parse</code>, <code>Purl.parse_strict</code>, <code>Purl.from_components</code>, <code>Purl.to_canonical</code>, <code>Purl.write_canonical</code>, <code>Purl.matches</code>, <code>Purl.qualifier</code>, <code>Purl.checksums</code>, <code>Purl.without_version</code>, <code>Purl.without_qualifiers</code>, <code>is_valid_purl</code> <em>(0-alloc)</em>, <code>is_valid_purl_strict</code> <em>(0-alloc)</em></td></tr><tr><td><code>purl_types.blood</code></td><td><code>NamespaceRule</code>, <code>PurlTypeInfo</code>, <code>purl_type_info</code> <em>(0-alloc)</em>, <code>is_registered_purl_type</code> <em>(0-alloc)</em> — all 45 registered ECMA-427 types</td></tr><tr><td><code>cpe.blood</code></td><td><code>Cpe</code>, <code>CpePart</code>, <code>CpeValue</code>, <code>CpeBuilder</code>, <code>Cpe.parse</code>, <code>Cpe.parse_fs</code>, <code>Cpe.parse_uri</code>, <code>Cpe.parse_wfn</code>, <code>Cpe.to_fs</code>, <code>Cpe.to_uri</code>, <code>Cpe.to_wfn</code>, <code>Cpe.to_wfn_full</code>, <code>is_valid_cpe_fs</code> <em>(0-alloc)</em>, <code>is_valid_cpe_uri</code> <em>(0-alloc)</em>, <code>is_valid_cpe_wfn</code> <em>(0-alloc)</em>, <code>is_valid_cpe</code> <em>(0-alloc)</em></td></tr><tr><td><code>cpe_match.blood</code></td><td><code>CpeRelation</code>, <code>CpeRelation.invert</code>, <code>cpe_compare</code> <em>(0-alloc)</em>, <code>compare_avstring</code> <em>(0-alloc)</em>, <code>compare_value</code> <em>(0-alloc)</em>, <code>compare_part</code> <em>(0-alloc)</em>, <code>Cpe.compare</code>, <code>Cpe.is_equal</code>, <code>Cpe.is_superset</code>, <code>Cpe.is_subset</code>, <code>Cpe.is_disjoint</code>, <code>Cpe.matches</code> <em>(0-alloc)</em>, <code>Cpe.overlaps</code> <em>(0-alloc)</em></td></tr><tr><td><code>sbom.blood</code></td><td><code>Purl.to_json</code>, <code>Cpe.to_json</code>, <code>VulnRef</code>, <code>VulnRef.parse</code>, <code>VulnRef.to_canonical</code>, <code>VulnRef.to_json</code>, <code>is_valid_cve</code> <em>(0-alloc)</em>, <code>is_valid_ghsa</code> <em>(0-alloc)</em>, <code>purl_to_cpe_candidates</code></td></tr><tr><td><code>error.blood</code></td><td><code>PurlError</code>, <code>CpeError</code>, <code>VulnRefError</code> (all <code>@derive(Copy, Eq, Show)</code> with <code>.format()</code>)</td></tr></tbody></table></div>
+<h2 id="doc-specification-parity-coverage">Specification Parity &amp; Coverage<a class="heading-anchor" href="#doc-specification-parity-coverage" aria-label="Link to section">#</a></h2>
+<div class="table-wrap"><table><thead><tr><th>Specification / Standard</th><th>Coverage</th><th>Verification</th></tr></thead><tbody><tr><td><strong>ECMA-427 2nd Edition / <code>package-url/purl-spec</code></strong> (<code>08c6a3bb</code>)</td><td><strong>100%</strong> (all 7 components, percent-encoding with unencoded <code>:</code>, strict &amp; lenient modes, all 45 registered types, unregistered custom types)</td><td><strong>613 / 613</strong> official test cases ported in <code>purl_spec_tests.blood</code> + unit &amp; <code>std.Tape</code> fuzz tests</td></tr><tr><td><strong>NIST IR 7695 (CPE 2.3 Naming)</strong></td><td><strong>100%</strong> (all 11 WFN attributes, Table 6-1 quoting/unquoting, FS <code>cpe:2.3:</code>, URI 2.2 <code>cpe:/</code> with <code>~...</code> packing &amp; <code>%01</code>/<code>%02</code> wildcards, WFN <code>wfn:[...]</code>, 6-state wildcard DFA)</td><td>Official NIST vectors + exhaustive Table 6-1 roundtrip + <code>std.Tape</code> FS↔URI↔WFN property tests</td></tr><tr><td><strong>NIST IR 7696 (CPE 2.3 Name Matching)</strong></td><td><strong>100%</strong> (Table 6-2, §6.3.2 <code>?</code> 0-or-1 &amp; escaped logical-char counting, Table 7-2 11-attribute combination, plus symmetric wildcard-vs-wildcard language inclusion)</td><td>Full Table 6-2 / 7-1 / 7-2 matrix + algebraic law property tests (reflexivity, symmetry, <code>Subset↔Superset</code> duality)</td></tr><tr><td><strong>Zero-Allocation Hot Paths</strong></td><td>All validators (<code>is_valid_purl*</code>, <code>is_valid_cpe*</code>, <code>is_valid_cve</code>, <code>is_valid_ghsa</code>) and CPE matching (<code>cpe_compare</code>, <code>compare_avstring</code>, <code>Cpe.matches</code>, <code>Cpe.overlaps</code>)</td><td>Verified under Blood <code>@budget(max_heap_allocs: 0)</code></td></tr><tr><td><strong>SBOM &amp; Vulnerability Refs</strong></td><td>RFC 8259 JSON export, CVE/GHSA/OSV parsers, deterministic <code>purl_to_cpe_candidates</code></td><td>Roundtrip JSON tests via <code>std.json.Cursor</code> + ecosystem NVD correlation tests</td></tr></tbody></table></div>
+<h2 id="doc-known-limitations-scope-notes">Known Limitations &amp; Scope Notes<a class="heading-anchor" href="#doc-known-limitations-scope-notes" aria-label="Link to section">#</a></h2>
+<ul><li><strong>VERS (<code>vers:...</code> version range evaluation):</strong> The <code>vers</code> qualifier is preserved and percent-encoded per ECMA-427 Annex B.3.6, while full ECMA-436 version-range evaluation (<code>vers:pypi/&gt;=1.0|&lt;2.0</code>) is out of scope for <code>v0.1.0</code>.</li><li><strong>CPE Applicability Language (NIST IR 7698):</strong> Boolean CPE logic trees (<code>AND</code>/<code>OR</code>/<code>NEGATE</code> <code>cpe-lang:logical-test</code>) are not included in <code>v0.1.0</code>; callers compose them directly over <code>Cpe.matches</code>.</li><li><strong>PURL → CPE correlation:</strong> <code>purl_to_cpe_candidates</code> is heuristic and deterministic (pure offline, zero external dictionaries); authoritative mapping against NVD requires matching candidates against an NVD CPE dictionary feed.</li><li><strong>Blood keyword escape:</strong> Because <code>namespace</code> is a reserved keyword in Blood, the struct field and builder method are spelled <code>r#namespace</code>.</li></ul>
+<h2 id="doc-benchmarks-blood-v0026-pkg-v010-vs-rust-1101">Benchmarks (Blood <code>v0.0.26</code> / pkg <code>v0.1.0</code> vs Rust <code>1.101</code>)<a class="heading-anchor" href="#doc-benchmarks-blood-v0026-pkg-v010-vs-rust-1101" aria-label="Link to section">#</a></h2>
+<p>Measured on Linux x86_64 (AMD Ryzen 9 9950X3D, Ubuntu 24.04 Docker, Clang 18.1.3, LLD/<code>wasm-ld</code> 18.1.3, <code>rustc 1.101.0</code>, Node.js v22.24.0 V8, <code>wasm-opt</code> 108, <code>gzip -9 -n</code>) against <code>packageurl</code> 0.7.1 + <code>cpe-nistir</code> 0.1.0 using identical fixtures, identical FNV-1a 64-bit output checksums (<code>18245214925072023268</code>), ABBA interleaving, and <code>5×</code> liveness gates. Full harness and all 100 libraries: <a href="../benchmarks/"><code>Blood-Libs/benchmarks</code></a>.</p>
+<p><strong>Workload:</strong> 61-purl-cpe Benchmark Workload (PURL 1.0 / ECMA-427 + NIST CPE 2.3 Naming &amp; Matching)</p>
+<div class="table-wrap"><table><thead><tr><th>Metric</th><th class="num">Blood <code>v0.0.26</code> (<code>0 unsafe</code>)</th><th class="num">Rust <code>1.101</code> (<code>lto=fat</code>)</th><th>Comparison</th></tr></thead><tbody><tr><td><strong>Native x86_64 speed</strong> (median, 15 ABBA)</td><td class="num">0.345 ms/call</td><td class="num">0.765 ms/call</td><td><strong>Blood 2.22× faster</strong></td></tr><tr><td><strong>Native Peak RSS</strong> (<code>/usr/bin/time -v</code>)</td><td class="num">1892 KiB</td><td class="num">2236 KiB</td><td>-15%</td></tr><tr><td><strong>Native ELF binary</strong> (stripped release)</td><td class="num">221.3 KiB</td><td class="num">390.2 KiB</td><td>-43%</td></tr><tr><td><strong>Release build time</strong> (cold)</td><td class="num">1.8s</td><td class="num">4.8s</td><td>2.7× faster Blood build</td></tr><tr><td><strong>WASM32 speed</strong> (Node V8, 0 host imports)</td><td class="num">0.731 ms/call</td><td class="num">1.078 ms/call</td><td><strong>Blood 1.47× faster</strong></td></tr><tr><td><strong>WASM32 <code>speed</code> size</strong> (raw / <code>gzip -9 -n</code>)</td><td class="num">99.4 KiB / <strong>35.9 KiB</strong></td><td class="num">112.0 KiB / 44.2 KiB</td><td>-19% gzip</td></tr><tr><td><strong>WASM32 <code>size + wasm-opt -Oz</code></strong> (raw / gz)</td><td class="num">63.0 KiB / <strong>27.7 KiB</strong></td><td class="num">83.3 KiB / 39.0 KiB</td><td>-29% gzip</td></tr><tr><td><strong>Native LLVM test suite</strong> (<code>--engine native</code>)</td><td class="num"><code>ok listed=0 picked=73 executed=73 passed=73 failed=0 skipped=0 refused=0</code> (0.86s)</td><td class="num">—</td><td>0 failed, 0 refused</td></tr></tbody></table></div>
+<blockquote><p><strong>Honest note:</strong> <strong>Blood is 2.22× faster natively</strong> (<code>0.345 ms</code> vs <code>0.765 ms</code>) and <strong>Blood is 1.47× faster in WASM32</strong> (-29% <code>Oz</code> gz), with <code>0 unsafe</code>, <code>caps: []</code>, -43% native ELF, and -15% Peak RSS.</p></blockquote>
+<h2 id="doc-license-attribution">License &amp; Attribution<a class="heading-anchor" href="#doc-license-attribution" aria-label="Link to section">#</a></h2>
+<p>Licensed under the <strong>MIT License</strong> — see <a href="https://github.com/Blood-Libs/purl-cpe/blob/main/LICENSE" rel="noopener">LICENSE</a> and <a href="https://github.com/Blood-Libs/purl-cpe/blob/main/NOTICE.md" rel="noopener">NOTICE.md</a>.</p></div>
+      </section>
+
+      
+    <section class="section" id="api">
+      <h2>API &amp; Modules</h2>
+      <p class="section-lead">14 Blood files, 6,533 LOC, 15 public functions, and 13 public types/constants extracted directly from <span class="mono">main</span>.</p>
+      
+      <div class="toolbar">
+        <div class="field field-search">
+          <label for="mod-search">Filter modules and symbols</label>
+          <input id="mod-search" class="input" type="search" placeholder="Search file path, pub fn, struct, enum..." autocomplete="off">
+        </div>
+      </div>
+      <div class="results-bar">
+        <span id="mod-count">Showing 13 of 13 files</span>
+      </div>
+      <div class="module-list" id="mod-list">
+        <details class="module-row" data-search="cpe.blood pub fn is_valid_cpe_fs(input: str) -&gt; bool pub fn is_valid_cpe_uri(input: str) -&gt; bool pub fn is_valid_cpe_wfn(input: str) -&gt; bool pub fn is_valid_cpe(input: str) -&gt; bool pub enum cpepart pub enum cpevalue pub struct cpe pub struct cpebuilder"><summary><span class="mod-file">cpe.blood</span><span class="mod-meta mod-hide-sm">1336 LOC</span><span class="mod-meta mod-hide-sm">4 types</span><span class="mod-meta">4 pub fn</span></summary><div class="mod-body"><p class="mod-group-label">Public types & constants</p><ul class="mod-sig-list"><li><span class="tok-kw">pub</span> <span class="tok-kw">enum</span> CpePart</li><li><span class="tok-kw">pub</span> <span class="tok-kw">enum</span> CpeValue</li><li><span class="tok-kw">pub</span> <span class="tok-kw">struct</span> Cpe</li><li><span class="tok-kw">pub</span> <span class="tok-kw">struct</span> CpeBuilder</li></ul><p class="mod-group-label">Public functions</p><ul class="mod-sig-list"><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> is_valid_cpe_fs(input: <span class="tok-type">str</span>) -&gt; <span class="tok-type">bool</span></li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> is_valid_cpe_uri(input: <span class="tok-type">str</span>) -&gt; <span class="tok-type">bool</span></li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> is_valid_cpe_wfn(input: <span class="tok-type">str</span>) -&gt; <span class="tok-type">bool</span></li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> is_valid_cpe(input: <span class="tok-type">str</span>) -&gt; <span class="tok-type">bool</span></li></ul><p style="margin:0.75rem 0 0;font-size:0.8125rem;"><a href="https://github.com/Blood-Libs/purl-cpe/blob/main/cpe.blood" rel="noopener">View cpe.blood on GitHub</a></p></div></details><details class="module-row" data-search="cpe_match.blood pub fn compare_avstring(source: str, target: str) -&gt; cperelation pub fn compare_part(source: cpepart, target: cpepart) -&gt; cperelation pub fn compare_value(source: cpevalue, target: cpevalue) -&gt; cperelation pub fn cpe_compare(source: cpe, target: cpe) -&gt; cperelation pub enum cperelation"><summary><span class="mod-file">cpe_match.blood</span><span class="mod-meta mod-hide-sm">340 LOC</span><span class="mod-meta mod-hide-sm">1 types</span><span class="mod-meta">4 pub fn</span></summary><div class="mod-body"><p class="mod-group-label">Public types & constants</p><ul class="mod-sig-list"><li><span class="tok-kw">pub</span> <span class="tok-kw">enum</span> CpeRelation</li></ul><p class="mod-group-label">Public functions</p><ul class="mod-sig-list"><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> compare_avstring(source: <span class="tok-type">str</span>, target: <span class="tok-type">str</span>) -&gt; CpeRelation</li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> compare_part(source: CpePart, target: CpePart) -&gt; CpeRelation</li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> compare_value(source: CpeValue, target: CpeValue) -&gt; CpeRelation</li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> cpe_compare(source: Cpe, target: Cpe) -&gt; CpeRelation</li></ul><p style="margin:0.75rem 0 0;font-size:0.8125rem;"><a href="https://github.com/Blood-Libs/purl-cpe/blob/main/cpe_match.blood" rel="noopener">View cpe_match.blood on GitHub</a></p></div></details><details class="module-row" data-search="error.blood  pub enum purlerror pub enum cpeerror pub enum vulnreferror"><summary><span class="mod-file">error.blood</span><span class="mod-meta mod-hide-sm">140 LOC</span><span class="mod-meta mod-hide-sm">3 types</span><span class="mod-meta">0 pub fn</span></summary><div class="mod-body"><p class="mod-group-label">Public types & constants</p><ul class="mod-sig-list"><li><span class="tok-kw">pub</span> <span class="tok-kw">enum</span> PurlError</li><li><span class="tok-kw">pub</span> <span class="tok-kw">enum</span> CpeError</li><li><span class="tok-kw">pub</span> <span class="tok-kw">enum</span> VulnRefError</li></ul><p style="margin:0.75rem 0 0;font-size:0.8125rem;"><a href="https://github.com/Blood-Libs/purl-cpe/blob/main/error.blood" rel="noopener">View error.blood on GitHub</a></p></div></details><details class="module-row" data-search="lut.blood  "><summary><span class="mod-file">lut.blood</span><span class="mod-meta mod-hide-sm">351 LOC</span><span class="mod-meta mod-hide-sm">0 types</span><span class="mod-meta">0 pub fn</span></summary><div class="mod-body"><p class="mod-group-label">Internal or re-export module. Inspect full source on GitHub.</p><p style="margin:0.75rem 0 0;font-size:0.8125rem;"><a href="https://github.com/Blood-Libs/purl-cpe/blob/main/lut.blood" rel="noopener">View lut.blood on GitHub</a></p></div></details><details class="module-row" data-search="purl.blood pub fn is_valid_purl(input: str) -&gt; bool pub fn is_valid_purl_strict(input: str) -&gt; bool pub struct purl pub struct purlbuilder"><summary><span class="mod-file">purl.blood</span><span class="mod-meta mod-hide-sm">1008 LOC</span><span class="mod-meta mod-hide-sm">2 types</span><span class="mod-meta">2 pub fn</span></summary><div class="mod-body"><p class="mod-group-label">Public types & constants</p><ul class="mod-sig-list"><li><span class="tok-kw">pub</span> <span class="tok-kw">struct</span> Purl</li><li><span class="tok-kw">pub</span> <span class="tok-kw">struct</span> PurlBuilder</li></ul><p class="mod-group-label">Public functions</p><ul class="mod-sig-list"><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> is_valid_purl(input: <span class="tok-type">str</span>) -&gt; <span class="tok-type">bool</span></li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> is_valid_purl_strict(input: <span class="tok-type">str</span>) -&gt; <span class="tok-type">bool</span></li></ul><p style="margin:0.75rem 0 0;font-size:0.8125rem;"><a href="https://github.com/Blood-Libs/purl-cpe/blob/main/purl.blood" rel="noopener">View purl.blood on GitHub</a></p></div></details><details class="module-row" data-search="purl_types.blood pub fn purl_type_info(pkg_type: str) -&gt; purltypeinfo pub fn is_registered_purl_type(pkg_type: str) -&gt; bool pub enum namespacerule pub struct purltypeinfo"><summary><span class="mod-file">purl_types.blood</span><span class="mod-meta mod-hide-sm">417 LOC</span><span class="mod-meta mod-hide-sm">2 types</span><span class="mod-meta">2 pub fn</span></summary><div class="mod-body"><p class="mod-group-label">Public types & constants</p><ul class="mod-sig-list"><li><span class="tok-kw">pub</span> <span class="tok-kw">enum</span> NamespaceRule</li><li><span class="tok-kw">pub</span> <span class="tok-kw">struct</span> PurlTypeInfo</li></ul><p class="mod-group-label">Public functions</p><ul class="mod-sig-list"><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> purl_type_info(pkg_type: <span class="tok-type">str</span>) -&gt; PurlTypeInfo</li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> is_registered_purl_type(pkg_type: <span class="tok-type">str</span>) -&gt; <span class="tok-type">bool</span></li></ul><p style="margin:0.75rem 0 0;font-size:0.8125rem;"><a href="https://github.com/Blood-Libs/purl-cpe/blob/main/purl_types.blood" rel="noopener">View purl_types.blood on GitHub</a></p></div></details><details class="module-row" data-search="sbom.blood pub fn is_valid_cve(input: str) -&gt; bool pub fn is_valid_ghsa(input: str) -&gt; bool pub fn purl_to_cpe_candidates(purl: purl) -&gt; vec&lt;cpe&gt; pub enum vulnref"><summary><span class="mod-file">sbom.blood</span><span class="mod-meta mod-hide-sm">475 LOC</span><span class="mod-meta mod-hide-sm">1 types</span><span class="mod-meta">3 pub fn</span></summary><div class="mod-body"><p class="mod-group-label">Public types & constants</p><ul class="mod-sig-list"><li><span class="tok-kw">pub</span> <span class="tok-kw">enum</span> VulnRef</li></ul><p class="mod-group-label">Public functions</p><ul class="mod-sig-list"><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> is_valid_cve(input: <span class="tok-type">str</span>) -&gt; <span class="tok-type">bool</span></li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> is_valid_ghsa(input: <span class="tok-type">str</span>) -&gt; <span class="tok-type">bool</span></li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> purl_to_cpe_candidates(purl: Purl) -&gt; <span class="tok-type">Vec</span>&lt;Cpe&gt;</li></ul><p style="margin:0.75rem 0 0;font-size:0.8125rem;"><a href="https://github.com/Blood-Libs/purl-cpe/blob/main/sbom.blood" rel="noopener">View sbom.blood on GitHub</a></p></div></details><details class="module-row" data-search="cpe_match_tests.blood test suite"><summary><span class="mod-file">cpe_match_tests.blood</span><span class="mod-meta mod-hide-sm">172 LOC</span><span class="mod-meta mod-hide-sm">Test suite</span><span class="mod-meta">0 tests</span></summary><div class="mod-body"><p style="margin:0;font-size:0.8125rem;">Verification test file. <a href="https://github.com/Blood-Libs/purl-cpe/blob/main/cpe_match_tests.blood" rel="noopener">View cpe_match_tests.blood on GitHub</a></p></div></details><details class="module-row" data-search="cpe_tests.blood test suite"><summary><span class="mod-file">cpe_tests.blood</span><span class="mod-meta mod-hide-sm">229 LOC</span><span class="mod-meta mod-hide-sm">Test suite</span><span class="mod-meta">0 tests</span></summary><div class="mod-body"><p style="margin:0;font-size:0.8125rem;">Verification test file. <a href="https://github.com/Blood-Libs/purl-cpe/blob/main/cpe_tests.blood" rel="noopener">View cpe_tests.blood on GitHub</a></p></div></details><details class="module-row" data-search="property_tests.blood test suite"><summary><span class="mod-file">property_tests.blood</span><span class="mod-meta mod-hide-sm">278 LOC</span><span class="mod-meta mod-hide-sm">Test suite</span><span class="mod-meta">0 tests</span></summary><div class="mod-body"><p style="margin:0;font-size:0.8125rem;">Verification test file. <a href="https://github.com/Blood-Libs/purl-cpe/blob/main/property_tests.blood" rel="noopener">View property_tests.blood on GitHub</a></p></div></details><details class="module-row" data-search="purl_spec_tests.blood test suite"><summary><span class="mod-file">purl_spec_tests.blood</span><span class="mod-meta mod-hide-sm">1428 LOC</span><span class="mod-meta mod-hide-sm">Test suite</span><span class="mod-meta">0 tests</span></summary><div class="mod-body"><p style="margin:0;font-size:0.8125rem;">Verification test file. <a href="https://github.com/Blood-Libs/purl-cpe/blob/main/purl_spec_tests.blood" rel="noopener">View purl_spec_tests.blood on GitHub</a></p></div></details><details class="module-row" data-search="purl_tests.blood test suite"><summary><span class="mod-file">purl_tests.blood</span><span class="mod-meta mod-hide-sm">195 LOC</span><span class="mod-meta mod-hide-sm">Test suite</span><span class="mod-meta">0 tests</span></summary><div class="mod-body"><p style="margin:0;font-size:0.8125rem;">Verification test file. <a href="https://github.com/Blood-Libs/purl-cpe/blob/main/purl_tests.blood" rel="noopener">View purl_tests.blood on GitHub</a></p></div></details><details class="module-row" data-search="sbom_tests.blood test suite"><summary><span class="mod-file">sbom_tests.blood</span><span class="mod-meta mod-hide-sm">164 LOC</span><span class="mod-meta mod-hide-sm">Test suite</span><span class="mod-meta">0 tests</span></summary><div class="mod-body"><p style="margin:0;font-size:0.8125rem;">Verification test file. <a href="https://github.com/Blood-Libs/purl-cpe/blob/main/sbom_tests.blood" rel="noopener">View sbom_tests.blood on GitHub</a></p></div></details>
+      </div>
+    </section>
+
+      
+        <section class="section" id="changelog">
+          <h2>Changelog</h2>
+          <div class="prose"><p>All notable changes to <code>purl_cpe</code> are documented in this file.</p>
+<h2 id="chg-010---2026-12-30">[0.1.0] - 2026-12-30<a class="heading-anchor" href="#chg-010---2026-12-30" aria-label="Link to section">#</a></h2>
+<h3 id="chg-added">Added<a class="heading-anchor" href="#chg-added" aria-label="Link to section">#</a></h3>
+<ul><li><strong>Package URL (<code>purl.blood</code>, <code>purl_types.blood</code>):</strong></li><li>Full ECMA-427 2nd Edition / <code>package-url/purl-spec</code> parser (<code>Purl.parse</code>), strict ECMA-427 parser (<code>Purl.parse_strict</code>), component builder (<code>Purl.from_components</code>, <code>PurlBuilder</code>), canonical emitter (<code>Purl.to_canonical</code>, <code>Purl.write_canonical</code>), and semantic matcher (<code>Purl.matches</code>).</li><li>Complete registry and normalization rules for all <strong>45 registered ECMA-427 PURL types</strong> (<code>alpm</code>, <code>apk</code>, <code>bazel</code>, <code>bitbucket</code>, <code>bitnami</code>, <code>brew</code>, <code>cargo</code>, <code>chrome-extension</code>, <code>cocoapods</code>, <code>composer</code>, <code>conan</code>, <code>conda</code>, <code>cpan</code>, <code>cran</code>, <code>deb</code>, <code>docker</code>, <code>gem</code>, <code>generic</code>, <code>git</code>, <code>github</code>, <code>golang</code>, <code>hackage</code>, <code>hex</code>, <code>huggingface</code>, <code>julia</code>, <code>luarocks</code>, <code>maven</code>, <code>mlflow</code>, <code>nix</code>, <code>npm</code>, <code>nuget</code>, <code>oci</code>, <code>opam</code>, <code>otp</code>, <code>pub</code>, <code>pypi</code>, <code>qpkg</code>, <code>rpm</code>, <code>spack</code>, <code>swid</code>, <code>swift</code>, <code>vcpkg</code>, <code>virtual</code>, <code>vscode-extension</code>, <code>yocto</code>) plus unregistered custom type support per Clause 5.7.</li><li>Zero-allocation validators <code>is_valid_purl</code>, <code>is_valid_purl_strict</code>, and <code>is_registered_purl_type</code> verified under <code>@budget(max_heap_allocs: 0)</code> with streaming RFC 3629 UTF-8 percent-decode verification.</li><li><strong>100% conformance (<code>613/613</code> official cases)</strong> with the upstream <code>package-url/purl-spec</code> test suite (<code>tests/spec/specification-test.json</code> + all 44 <code>tests/types/*-test.json</code>).</li><li><strong>NIST CPE 2.3 Naming (<code>cpe.blood</code>):</strong></li><li>Full 11-attribute Well-Formed Name (<code>Cpe</code>, <code>CpePart</code>, <code>CpeValue</code>, <code>CpeBuilder</code>) implementing NIST IR 7695.</li><li>Lossless bidirectional parsers and formatters for all three official bindings: Formatted String (<code>cpe:2.3:...</code>), CPE 2.2 URI (<code>cpe:/...</code>, including Table 6-1 percent-encoding, <code>%01</code>/<code>%02</code> wildcards, standalone <code>\-</code> &lt;-&gt; <code>%2d</code>, and packed <code>~edition~sw_edition~target_sw~target_hw~other</code>), and WFN (<code>wfn:[...]</code>), plus auto-detecting <code>Cpe.parse</code>.</li><li>Zero-allocation validators <code>is_valid_cpe_fs</code>, <code>is_valid_cpe_uri</code>, <code>is_valid_cpe_wfn</code>, and <code>is_valid_cpe</code> verified under <code>@budget(max_heap_allocs: 0)</code>.</li><li><strong>NIST CPE 2.3 Name Matching (<code>cpe_match.blood</code>):</strong></li><li>Full NIST IR 7696 4-valued set-theoretic matching (<code>CpeRelation</code>: <code>Equal</code>, <code>Superset</code>, <code>Subset</code>, <code>Disjoint</code>), <code>cpe_compare</code>, <code>compare_avstring</code>, <code>compare_value</code>, <code>compare_part</code>, <code>Cpe.matches</code>, <code>Cpe.overlaps</code>, and <code>CpeRelation.invert</code>.</li><li>Exact case-insensitive logical-character wildcard matching (<code>?</code> 0-or-1 semantics, <code>*</code> 0..∞, escaped punctuation counted as 1 logical character, and exact wildcard-vs-wildcard language inclusion preserving universal symmetry and <code>Subset &lt;-&gt; Superset</code> duality).</li><li>Verified zero heap allocations under <code>@budget(max_heap_allocs: 0)</code>.</li><li><strong>SBOM &amp; Vulnerability Reference Utilities (<code>sbom.blood</code>):</strong></li><li>RFC 8259 JSON serialization (<code>Purl.to_json</code>, <code>Cpe.to_json</code>, <code>VulnRef.to_json</code>) backed by <code>std.json.Writer</code>.</li><li>Strict parsers and zero-allocation validators for <code>CVE-YYYY-NNNN+</code>, <code>GHSA-xxxx-xxxx-xxxx</code> (20-char unambiguous alphabet), and OSV advisory IDs (<code>RUSTSEC</code>, <code>PYSEC</code>, <code>GO</code>, <code>DSA</code>, <code>RHSA</code>, etc.).</li><li>Deterministic <code>purl_to_cpe_candidates(purl)</code> SBOM-to-NVD correlation helper across major ecosystems.</li><li><strong>Verification Suite:</strong> 73 Blood tests (including all 613 upstream <code>purl-spec</code> cases, NIST IR 7695/7696 vectors, <code>@budget(max_heap_allocs: 0)</code> proofs, and 6 <code>std.Tape</code> property/fuzz test suites).</li></ul></div>
+        </section>
+
+      <section class="section" id="related">
+        <h2>Related Packages</h2>
+        <p class="section-lead">Category: Systems, Binaries &amp; Infra. Topics: blood, blood-lang, cpe, package-url, purl, sbom, security, wasm32, zero-unsafe.</p>
+        <div class="related-grid"><a class="pkg-card" href="../cyclonedx-sbom/"><div class="pkg-card-top"><span class="pkg-name">cyclonedx-sbom</span><span class="pkg-ver">v0.1.0</span></div><p class="pkg-desc">OWASP CycloneDX SBOM v1.3-1.7 JSON codec: direct streaming parser, VEX vulnerabilities, HashDoS-safe DAG cycle/transitive validator, zero-alloc scanner &amp; writer</p></a><a class="pkg-card" href="../cvss-score/"><div class="pkg-card-top"><span class="pkg-name">cvss-score</span><span class="pkg-ver">v0.1.0</span></div><p class="pkg-desc">FIRST CVSS v2.0, v3.0, v3.1 &amp; v4.0 vector parser, scorer &amp; serializer: all 270 v4.0 MacroVectors + EQ1..EQ6, @budget(max_heap_allocs: 0) &amp; 100% RustSec cvss 3.0.0 parity</p></a><a class="pkg-card" href="../ssri-integrity/"><div class="pkg-card-top"><span class="pkg-name">ssri-integrity</span><span class="pkg-ver">v0.1.0</span></div><p class="pkg-desc">W3C Subresource Integrity parser, multi-hash &amp; verifier: SHA-512/384/256/1 + pure XXH3-128, constant-time ct_eq, streaming IntegrityChecker, @budget(max_heap_allocs: 0) &amp; 100% ssri 9.2.0 parity</p></a><a class="pkg-card" href="../spdx/"><div class="pkg-card-top"><span class="pkg-name">spdx</span><span class="pkg-ver">v0.1.0</span></div><p class="pkg-desc">SPDX 2.3/3.0 license expression parser, AST, evaluator, OSI/FSF metadata, and license compatibility matcher</p></a><a class="pkg-card" href="../pep440-pep508/"><div class="pkg-card-top"><span class="pkg-name">pep440-pep508</span><span class="pkg-ver">v0.1.0</span></div><p class="pkg-desc">Python PEP 440 version/specifier ordering &amp; matching and PEP 508 dependency requirements + environment marker evaluator</p></a><a class="pkg-card" href="../ntlm-wire/"><div class="pkg-card-top"><span class="pkg-name">ntlm-wire</span><span class="pkg-ver">v0.1.0</span></div><p class="pkg-desc">Zero-alloc Microsoft MS-NLMP (NTLM v1/v2) auth wire codec: stack-streaming MD4/MD5/HMAC-MD5, UTF-16LE, AV_PAIRs, NTLMv2 Challenge-Response &amp; MIC</p></a></div>
+        <nav class="pager" aria-label="Adjacent packages"><a href="../capnp/"><span class="pager-dir">Previous package</span><span class="pager-name">capnp</span></a><a class="next" href="../jiff/"><span class="pager-dir">Next package</span><span class="pager-name">jiff</span></a></nav>
+      </section>
+    </div>
+    
+  </main>
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div>
+        <strong>Blood-Libs</strong>: pure Blood (<span class="mono">caps: []</span>, 0 unsafe, freestanding <span class="mono">wasm32-unknown-unknown</span>) libraries.
+        <br>Updated 2027-01-01. Package license: MIT.
+      </div>
+      <div class="footer-links">
+        <a href="../">Catalog</a>
+        <a href="../benchmarks/" >Benchmarks</a>
+        <a href="./llms.txt">llms.txt</a>
+        <a href="https://github.com/Blood-Libs" rel="noopener">GitHub Org</a>
+      </div>
+    </div>
+  </footer>
+  <script src="./app.js" defer></script>
+</body>
+</html>

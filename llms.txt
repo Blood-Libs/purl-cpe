@@ -1,0 +1,28 @@
+# purl-cpe (Blood-Libs)
+
+> Pure-Blood (caps: [], 0 unsafe, freestanding wasm32) Package URL (purl-spec) and NIST CPE 2.3 (FS/URI + matcher) parser, validator, and canonicalizer for SBOMs
+
+- Version: v0.1.0
+- Package name: purl_cpe
+- Install: `blood pkg add github:Blood-Libs/purl-cpe@v0.1.0 --name purl_cpe`
+- License: MIT
+- Purity: caps: [], 0 unsafe, freestanding wasm32-unknown-unknown
+- Category: Systems, Binaries & Infra
+- Repository: https://github.com/Blood-Libs/purl-cpe
+- Docs: https://blood-libs.github.io/purl-cpe/
+- Benchmarks: https://blood-libs.github.io/benchmarks/
+
+## Benchmark Summary (vs Rust 1.101, Ryzen 9 9950X3D)
+- Native x86_64: Blood 0.345 ms vs Rust 0.765 ms (2.22x Rust/Blood)
+- WASM32: Blood 0.731 ms vs Rust 1.078 ms
+- Native ELF: Blood 221.3 KiB vs Rust 390.2 KiB (-43%)
+- Peak RSS: Blood 1892 KiB vs Rust 2236 KiB (-15%)
+
+## Modules (7 source files, 6533 LOC, 15 pub fn)
+- `cpe.blood` (1336 LOC, 4 pub fn, 4 pub types)
+- `cpe_match.blood` (340 LOC, 4 pub fn, 1 pub types)
+- `error.blood` (140 LOC, 0 pub fn, 3 pub types)
+- `lut.blood` (351 LOC, 0 pub fn, 0 pub types)
+- `purl.blood` (1008 LOC, 2 pub fn, 2 pub types)
+- `purl_types.blood` (417 LOC, 2 pub fn, 2 pub types)
+- `sbom.blood` (475 LOC, 3 pub fn, 1 pub types)
