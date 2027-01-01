@@ -26,3 +26,6 @@
 - `purl.blood` (1008 LOC, 2 pub fn, 2 pub types)
 - `purl_types.blood` (417 LOC, 2 pub fn, 2 pub types)
 - `sbom.blood` (475 LOC, 3 pub fn, 1 pub types)
+
+## Funding & Maintenance
+Blood-Libs is maintained and sponsored by Nerd Ofertas (https://nerdofertas.com/sobre, https://nerdofertas.com/).
